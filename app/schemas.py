@@ -5,6 +5,7 @@ from datetime import datetime
 class GenerateRequest(BaseModel):
     jd_text: str
     resume_text: str
+    job_type: str = "其他"
 
 
 class GenerationOut(BaseModel):

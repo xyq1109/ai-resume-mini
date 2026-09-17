@@ -28,7 +28,9 @@ def generate(
         raise HTTPException(status_code=429, detail=f"今日免费次数已用完（{settings.DAILY_FREE_LIMIT} 次/天）")
 
     try:
-        optimized, interview, review_notes, tokens = optimize_resume(body.jd_text, body.resume_text)
+        optimized, interview, review_notes, tokens = optimize_resume(
+            body.jd_text, body.resume_text, body.job_type
+        )
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"大模型调用失败: {e}")
 

@@ -20,6 +20,13 @@
   background: #eef2ff;
   border-radius: 10rpx;
 }
+.picker-value {
+  font-size: 28rpx;
+  color: #333;
+  padding: 16rpx;
+  background: #fafafa;
+  border-radius: 12rpx;
+}
 .textarea {
   width: 100%;
   min-height: 200rpx;

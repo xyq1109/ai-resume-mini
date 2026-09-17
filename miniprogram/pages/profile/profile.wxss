@@ -28,3 +28,10 @@
   color: #2b5aed;
   font-weight: 600;
 }
+.privacy-tip {
+  text-align: center;
+  font-size: 22rpx;
+  color: #aaa;
+  padding: 40rpx 60rpx;
+  line-height: 1.6;
+}

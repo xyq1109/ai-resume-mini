@@ -15,7 +15,7 @@ def _get_client() -> OpenAI:
     return _client
 
 
-def optimize_resume(jd_text: str, resume_text: str) -> tuple[str, str, str, int]:
+def optimize_resume(jd_text: str, resume_text: str, job_type: str = "其他") -> tuple[str, str, str, int]:
     """
     返回：(optimized_text, interview_text, review_notes, total_tokens)
     """
@@ -24,7 +24,11 @@ def optimize_resume(jd_text: str, resume_text: str) -> tuple[str, str, str, int]
         model=settings.DEEPSEEK_MODEL,
         messages=[
             {"role": "system", "content": RESUME_SYSTEM_PROMPT},
-            {"role": "user", "content": RESUME_USER_TEMPLATE.format(jd=jd_text, resume=resume_text)},
+            {"role": "user", "content": RESUME_USER_TEMPLATE.format(
+                jd=jd_text,
+                resume=resume_text,
+                job_type=job_type,
+            )},
         ],
         temperature=0.3,
     )
@@ -35,19 +39,39 @@ def optimize_resume(jd_text: str, resume_text: str) -> tuple[str, str, str, int]
     interview = ""
     review_notes = ""
 
-    # 切出【改写说明】
-    if "【改写说明】" in content:
-        parts = content.split("【改写说明】", 1)
-        optimized = parts[0].strip()
-        review_notes = parts[1].strip()
+    markers = {
+        "optimized": "【优化简历】",
+        "interview": "【自我介绍】",
+        "review": "【改写说明】",
+    }
+    positions = {}
+    for key, marker in markers.items():
+        idx = content.find(marker)
+        if idx >= 0:
+            positions[key] = idx
 
-    # 从 optimized 里再切出【面试自我介绍】
-    if "【面试自我介绍】" in optimized:
-        parts = optimized.split("【面试自我介绍】", 1)
-        optimized = parts[0].strip()
-        interview = parts[1].strip()
+    if "optimized" in positions and "interview" in positions and "review" in positions:
+        order = sorted(positions.items(), key=lambda x: x[1])
+        for i, (key, pos) in enumerate(order):
+            end = order[i + 1][1] if i + 1 < len(order) else len(content)
+            seg = content[pos + len(markers[key]):end].strip()
+            if key == "optimized":
+                optimized = seg
+            elif key == "interview":
+                interview = seg
+            else:
+                review_notes = seg
+    else:
+        if "【改写说明】" in content:
+            parts = content.split("【改写说明】", 1)
+            optimized = parts[0].strip()
+            review_notes = parts[1].strip()
+        if "【自我介绍】" in optimized:
+            parts = optimized.split("【自我介绍】", 1)
+            optimized = parts[0].strip()
+            interview = parts[1].strip()
 
-    # 去掉【优化后的简历】标题本身
-    optimized = optimized.replace("【优化后的简历】", "").strip()
+    for marker in markers.values():
+        optimized = optimized.replace(marker, "").strip()
 
     return optimized, interview, review_notes, tokens

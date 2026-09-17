@@ -8,6 +8,7 @@ Page({
 
   onLoad() {
     const r = getApp().globalData.lastResult;
+    console.log("result 页面收到的数据:", r);
     if (!r) {
       wx.showToast({ title: "没有结果，请重新生成", icon: "none" });
       setTimeout(() => wx.navigateBack(), 1500);
@@ -39,5 +40,12 @@ Page({
 
   goHome() {
     wx.switchTab({ url: "/pages/index/index" });
+  },
+
+  onShareAppMessage() {
+    return {
+      title: "AI帮我优化了简历，你也来试试",
+      path: "/pages/index/index",
+    };
   },
 });

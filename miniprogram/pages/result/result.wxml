@@ -30,4 +30,5 @@
 
   <view class="tip">今日还可生成 {{remaining}} 次</view>
   <button class="btn-primary" bindtap="goHome">返回首页</button>
+  <button class="btn-share" open-type="share">分享给好友</button>
 </view>

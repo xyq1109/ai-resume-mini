@@ -1,5 +1,12 @@
 <view class="container">
   <view class="card">
+    <view class="label">岗位类型</view>
+    <picker mode="selector" range="{{jobTypes}}" bindchange="onJobTypeChange">
+      <view class="picker-value">{{jobTypes[jobTypeIndex]}} ▾</view>
+    </picker>
+  </view>
+
+  <view class="card">
     <view class="label">目标岗位 JD</view>
     <textarea
       class="textarea"

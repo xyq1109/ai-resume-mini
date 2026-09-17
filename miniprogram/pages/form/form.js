@@ -8,6 +8,8 @@ Page({
     resume: "",
     loading: false,
     progressText: "",
+    jobTypes: ["技术岗", "产品岗", "运营岗", "设计岗", "其他"],
+    jobTypeIndex: 0,
   },
 
   onLoad() {
@@ -28,6 +30,10 @@ Page({
   onResumeInput(e) {
     this.setData({ resume: e.detail.value });
     this.saveDraft();
+  },
+
+  onJobTypeChange(e) {
+    this.setData({ jobTypeIndex: e.detail.value });
   },
 
   saveDraft() {
@@ -84,6 +90,7 @@ Page({
       const result = await api.generate({
         jd_text: jd,
         resume_text: resume,
+        job_type: this.data.jobTypes[this.data.jobTypeIndex],
       });
       clearInterval(this._timer);
       this.setData({ loading: false });
