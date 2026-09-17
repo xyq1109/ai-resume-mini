@@ -18,4 +18,5 @@
   </view>
 
   <button class="btn-primary" bindtap="goForm">开始优化</button>
+  <button class="btn-secondary" bindtap="tryDemo">先试试示例</button>
 </view>

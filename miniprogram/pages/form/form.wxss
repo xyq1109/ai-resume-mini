@@ -4,6 +4,22 @@
   margin-bottom: 16rpx;
   color: #333;
 }
+.row-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16rpx;
+}
+.row-between .label {
+  margin-bottom: 0;
+}
+.upload-link {
+  font-size: 26rpx;
+  color: #2b5aed;
+  padding: 8rpx 20rpx;
+  background: #eef2ff;
+  border-radius: 10rpx;
+}
 .textarea {
   width: 100%;
   min-height: 200rpx;

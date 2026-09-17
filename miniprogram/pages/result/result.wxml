@@ -1,13 +1,30 @@
 <view class="container">
+  <view class="card review-card" wx:if="{{reviewNotes}}">
+    <view class="section-title">本次改写说明</view>
+    <view class="review-notes">{{reviewNotes}}</view>
+  </view>
+
   <view class="card">
-    <view class="section-title">优化后的简历段落</view>
-    <view class="content">{{optimized}}</view>
+    <view class="section-title">优化后的简历内容</view>
+    <textarea
+      class="content-editor"
+      value="{{optimized}}"
+      bindinput="onOptimizedInput"
+      auto-height
+      maxlength="-1"
+    />
     <button class="copy-btn" data-text="{{optimized}}" bindtap="copyText">复制</button>
   </view>
 
   <view class="card">
     <view class="section-title">面试自我介绍（约60秒）</view>
-    <view class="content">{{interview}}</view>
+    <textarea
+      class="content-editor"
+      value="{{interview}}"
+      bindinput="onInterviewInput"
+      auto-height
+      maxlength="-1"
+    />
     <button class="copy-btn" data-text="{{interview}}" bindtap="copyText">复制</button>
   </view>
 

@@ -2,6 +2,7 @@ Page({
   data: {
     optimized: "",
     interview: "",
+    reviewNotes: "",
     remaining: 3,
   },
 
@@ -15,8 +16,17 @@ Page({
     this.setData({
       optimized: r.optimized_text || "",
       interview: r.interview_text || "",
+      reviewNotes: r.review_notes || "",
       remaining: r.remaining_today,
     });
+  },
+
+  onOptimizedInput(e) {
+    this.setData({ optimized: e.detail.value });
+  },
+
+  onInterviewInput(e) {
+    this.setData({ interview: e.detail.value });
   },
 
   copyText(e) {

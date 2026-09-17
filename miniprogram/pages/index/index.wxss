@@ -28,3 +28,12 @@
   font-weight: 600;
   color: #2b5aed;
 }
+.btn-secondary {
+  margin-top: 20rpx;
+  background: #fff;
+  color: #2b5aed;
+  border: 2rpx solid #2b5aed;
+  border-radius: 16rpx;
+  font-size: 30rpx;
+  padding: 20rpx 0;
+}

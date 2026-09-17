@@ -10,6 +10,7 @@
     class="card item"
     data-item="{{item}}"
     bindtap="tapItem"
+    bindlongpress="longPressItem"
   >
     <view class="item-jd">{{item.jd_text}}</view>
     <view class="item-time">{{item.created_at}}</view>

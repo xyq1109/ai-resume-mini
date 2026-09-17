@@ -10,6 +10,17 @@
   color: #333;
   white-space: pre-wrap;
 }
+.content-editor {
+  width: 100%;
+  min-height: 200rpx;
+  font-size: 28rpx;
+  line-height: 1.7;
+  color: #333;
+  background: #fafafa;
+  border-radius: 12rpx;
+  padding: 16rpx;
+  box-sizing: border-box;
+}
 .copy-btn {
   margin-top: 20rpx;
   background: #eef2ff;
@@ -17,6 +28,15 @@
   font-size: 26rpx;
   border-radius: 12rpx;
   padding: 12rpx 0;
+}
+.review-card {
+  background: #f0f7ff;
+}
+.review-notes {
+  font-size: 26rpx;
+  line-height: 1.7;
+  color: #555;
+  white-space: pre-wrap;
 }
 .tip {
   text-align: center;
