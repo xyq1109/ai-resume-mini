@@ -1,0 +1,21 @@
+<view class="container">
+  <view class="hero">
+    <view class="hero-title">AI 简历优化助手</view>
+    <view class="hero-sub">粘贴岗位描述 + 你的简历，AI 帮你重写经历段落，生成 60 秒面试自我介绍</view>
+  </view>
+
+  <view class="card">
+    <view class="step">① 粘贴目标岗位 JD</view>
+    <view class="step">② 粘贴你的简历原文</view>
+    <view class="step">③ 一键生成优化版本</view>
+  </view>
+
+  <view class="card">
+    <view class="row">
+      <text class="tip">今日剩余免费次数</text>
+      <text class="count">{{remaining}} 次</text>
+    </view>
+  </view>
+
+  <button class="btn-primary" bindtap="goForm">开始优化</button>
+</view>

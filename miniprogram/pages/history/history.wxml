@@ -1,0 +1,17 @@
+<view class="container">
+  <view wx:if="{{list.length === 0}}" class="empty">
+    <view>还没有生成记录</view>
+    <view class="tip">去首页生成第一次吧</view>
+  </view>
+
+  <view
+    wx:for="{{list}}"
+    wx:key="id"
+    class="card item"
+    data-item="{{item}}"
+    bindtap="tapItem"
+  >
+    <view class="item-jd">{{item.jd_text}}</view>
+    <view class="item-time">{{item.created_at}}</view>
+  </view>
+</view>

@@ -1,0 +1,30 @@
+.hero {
+  padding: 60rpx 20rpx 40rpx;
+  text-align: center;
+}
+.hero-title {
+  font-size: 48rpx;
+  font-weight: 600;
+  color: #2b5aed;
+  margin-bottom: 20rpx;
+}
+.hero-sub {
+  font-size: 28rpx;
+  color: #666;
+  line-height: 1.6;
+}
+.step {
+  font-size: 28rpx;
+  color: #333;
+  padding: 16rpx 0;
+}
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.count {
+  font-size: 36rpx;
+  font-weight: 600;
+  color: #2b5aed;
+}

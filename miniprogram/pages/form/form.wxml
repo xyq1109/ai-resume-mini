@@ -1,0 +1,29 @@
+<view class="container">
+  <view class="card">
+    <view class="label">目标岗位 JD</view>
+    <textarea
+      class="textarea"
+      placeholder="粘贴招聘要求、岗位职责..."
+      value="{{jd}}"
+      bindinput="onJdInput"
+      maxlength="-1"
+      auto-height
+    />
+  </view>
+
+  <view class="card">
+    <view class="label">你的简历原文</view>
+    <textarea
+      class="textarea"
+      placeholder="粘贴你的工作经历、项目经验..."
+      value="{{resume}}"
+      bindinput="onResumeInput"
+      maxlength="-1"
+      auto-height
+    />
+  </view>
+
+  <button class="btn-primary" loading="{{loading}}" bindtap="submit">
+    {{loading ? "生成中..." : "开始生成"}}
+  </button>
+</view>

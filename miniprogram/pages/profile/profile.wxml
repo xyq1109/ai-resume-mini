@@ -1,0 +1,18 @@
+<view class="container">
+  <view class="card profile-head">
+    <view class="avatar">简</view>
+    <view class="name">开发者同学</view>
+  </view>
+
+  <view class="card">
+    <view class="row">
+      <text>今日剩余次数</text>
+      <text class="highlight">{{remaining}} 次</text>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="row"><text>当前版本</text><text class="tip">MVP 0.1.0</text></view>
+    <view class="row"><text>后端</text><text class="tip">FastAPI + DeepSeek</text></view>
+  </view>
+</view>

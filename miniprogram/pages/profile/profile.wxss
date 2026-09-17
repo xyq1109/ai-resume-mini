@@ -1,0 +1,30 @@
+.profile-head {
+  display: flex;
+  align-items: center;
+  padding: 40rpx 32rpx;
+}
+.avatar {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 50%;
+  background: #2b5aed;
+  color: #fff;
+  font-size: 40rpx;
+  text-align: center;
+  line-height: 96rpx;
+  margin-right: 24rpx;
+}
+.name {
+  font-size: 32rpx;
+  font-weight: 600;
+}
+.row {
+  display: flex;
+  justify-content: space-between;
+  padding: 16rpx 0;
+  font-size: 28rpx;
+}
+.highlight {
+  color: #2b5aed;
+  font-weight: 600;
+}

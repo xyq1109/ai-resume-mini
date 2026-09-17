@@ -1,0 +1,16 @@
+<view class="container">
+  <view class="card">
+    <view class="section-title">优化后的简历段落</view>
+    <view class="content">{{optimized}}</view>
+    <button class="copy-btn" data-text="{{optimized}}" bindtap="copyText">复制</button>
+  </view>
+
+  <view class="card">
+    <view class="section-title">面试自我介绍（约60秒）</view>
+    <view class="content">{{interview}}</view>
+    <button class="copy-btn" data-text="{{interview}}" bindtap="copyText">复制</button>
+  </view>
+
+  <view class="tip">今日还可生成 {{remaining}} 次</view>
+  <button class="btn-primary" bindtap="goHome">返回首页</button>
+</view>

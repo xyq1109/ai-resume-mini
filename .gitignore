@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# 环境变量（含 API Key，绝对不能上传）
+.env
+
+# 数据库文件
+*.db
+resume.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# 微信开发者工具
+project.private.config.json
+
+# 系统
+.DS_Store
+Thumbs.db

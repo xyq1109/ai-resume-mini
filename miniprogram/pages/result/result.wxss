@@ -1,0 +1,24 @@
+.section-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  margin-bottom: 20rpx;
+  color: #2b5aed;
+}
+.content {
+  font-size: 28rpx;
+  line-height: 1.7;
+  color: #333;
+  white-space: pre-wrap;
+}
+.copy-btn {
+  margin-top: 20rpx;
+  background: #eef2ff;
+  color: #2b5aed;
+  font-size: 26rpx;
+  border-radius: 12rpx;
+  padding: 12rpx 0;
+}
+.tip {
+  text-align: center;
+  margin: 24rpx 0;
+}
