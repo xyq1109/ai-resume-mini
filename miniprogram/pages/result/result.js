@@ -8,7 +8,6 @@ Page({
 
   onLoad() {
     const r = getApp().globalData.lastResult;
-    console.log("result 页面收到的数据:", r);
     if (!r) {
       wx.showToast({ title: "没有结果，请重新生成", icon: "none" });
       setTimeout(() => wx.navigateBack(), 1500);
