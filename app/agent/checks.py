@@ -8,11 +8,13 @@ from __future__ import annotations
 import re
 
 from app.agent.schemas import (
+    Issue,
+    JDProfile,
+    JudgeReport,
     OptimizedResume,
     ResumeProfile,
     RewritePlan,
     VerificationReport,
-    Issue,
 )
 from app.config import settings
 
@@ -20,6 +22,12 @@ NUM_RE = re.compile(r"\d+(?:\.\d+)?%?")
 YEAR_RE = re.compile(r"^(19|20)\d{2}$")
 MARKDOWN_RE = re.compile(r"[#*`>_~]")
 ASCII_TERM_RE = re.compile(r"^[\x00-\x7F]+$")
+
+# 语义评审只有报告这些类别时，才允许触发修复循环。
+# 确定性校验器已覆盖的类别（section_lost / experience_lost / fabricated_metric 等）
+# 由它自己判定即可；评审若自创其他类别的 blocker，多半是误报，
+# 只会白白烧掉一整轮重写的 token。
+JUDGE_BLOCKER_CODES = {"fabricated_fact", "experience_lost", "section_lost"}
 
 
 def _contains(text: str, term: str) -> bool:
@@ -226,16 +234,32 @@ def check_draft(
     return VerificationReport(passed=passed, issues=issues, scores=scores)
 
 
-def merge_reports(deterministic: VerificationReport, judge: VerificationReport | None) -> VerificationReport:
-    """合并确定性校验与大模型语义评审的结果。"""
+def merge_reports(deterministic: VerificationReport, judge: "JudgeReport | None") -> VerificationReport:
+    """合并确定性校验与大模型语义评审的结果。
+
+    语义评审是概率性的，实测会提出确定性校验器根本不认的"问题"
+    （例如要求成稿包含原文没有的自我介绍板块），这些伪问题会触发
+    一整轮昂贵的重写。因此只采纳它报告的、且属于已知类别的 blocker，
+    其余一律降级为提示，不参与是否修复的判定。
+    """
     if judge is None:
         return deterministic
 
     issues = list(deterministic.issues)
     seen = {(i.code, i.evidence) for i in issues}
-    for issue in judge.issues:
-        if (issue.code, issue.evidence) not in seen:
-            issues.append(issue)
+    for judge_issue in judge.issues:
+        if (judge_issue.code, judge_issue.evidence) in seen:
+            continue
+        severity = judge_issue.severity
+        if severity == "blocker" and judge_issue.code not in JUDGE_BLOCKER_CODES:
+            # 评审自创的类别：不能作为拦截理由，只提示
+            severity = "warning"
+        issues.append(Issue(
+            code=judge_issue.code,
+            severity=severity,
+            message=judge_issue.message,
+            evidence=judge_issue.evidence,
+        ))
 
     scores = dict(deterministic.scores)
     for key, value in judge.scores.items():

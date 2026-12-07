@@ -44,6 +44,8 @@ def _run_agent_case(case: dict[str, Any]) -> dict[str, Any]:
         "degraded": result.degraded,
         "degraded_reason": result.degraded_reason,
         "tokens": result.tokens,
+        "prompt_tokens": result.prompt_tokens,
+        "completion_tokens": result.completion_tokens,
         "elapsed_s": round(elapsed, 2),
         "output": result.optimized_text,
     }
@@ -72,6 +74,8 @@ def _run_legacy_case(case: dict[str, Any]) -> dict[str, Any]:
         "degraded": False,
         "degraded_reason": "",
         "tokens": tokens,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
         "elapsed_s": round(elapsed, 2),
         "output": optimized,
     }
@@ -100,6 +104,9 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
         "avg_keyword_coverage": round(sum(coverage) / total, 3),
         "avg_iterations": round(sum(r["iterations"] for r in results) / total, 2),
         "total_tokens": sum(r["tokens"] for r in results),
+        "total_prompt_tokens": sum(r.get("prompt_tokens", 0) for r in results),
+        "total_completion_tokens": sum(r.get("completion_tokens", 0) for r in results),
+        "avg_tokens": round(sum(r["tokens"] for r in results) / total),
         "avg_elapsed_s": round(sum(r["elapsed_s"] for r in results) / total, 2),
         "failure_reasons": dict(reasons),
     }
@@ -124,6 +131,7 @@ def render_markdown(all_results: dict[str, list[dict[str, Any]]], summaries: dic
             ("必覆盖关键词平均覆盖率", "avg_keyword_coverage", "{:.0%}"),
             ("平均修复轮次", "avg_iterations", "{:.2f}"),
             ("总 token", "total_tokens", "{:.0f}"),
+            ("单次平均 token", "avg_tokens", "{:.0f}"),
             ("平均耗时（秒）", "avg_elapsed_s", "{:.2f}"),
         ]
         for label, key, fmt in rows:

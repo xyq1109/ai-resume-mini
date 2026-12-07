@@ -24,6 +24,8 @@ class StepTrace:
     tool: str = ""
     status: str = "ok"          # ok / repaired / failed
     tokens: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     duration_ms: int = 0
     strategy: str = ""          # LLM 调用实际采用的策略
     detail: str = ""            # 关键信息，如问题列表摘要
@@ -52,6 +54,8 @@ class AgentState:
     degraded: bool = False
     degraded_reason: str = ""
     tokens: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     steps: list[StepTrace] = field(default_factory=list)
     scores: dict[str, float] = field(default_factory=dict)
     # 流式输出用：节点与步骤事件通过它实时抛给调用方
@@ -60,6 +64,8 @@ class AgentState:
     def log(self, step: StepTrace) -> None:
         self.steps.append(step)
         self.tokens += step.tokens
+        self.prompt_tokens += step.prompt_tokens
+        self.completion_tokens += step.completion_tokens
         if self.emit is not None:
             try:
                 self.emit({"event": "step", **step.to_dict()})
@@ -85,3 +91,5 @@ class AgentResult:
     degraded_reason: str
     scores: dict[str, float]
     steps: list[dict[str, Any]]
+    prompt_tokens: int = 0
+    completion_tokens: int = 0

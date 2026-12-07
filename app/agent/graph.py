@@ -41,6 +41,8 @@ def _log(state: AgentState, node: str, tool: str, meta, status: str = "ok", deta
         tool=tool,
         status=status,
         tokens=meta.tokens,
+        prompt_tokens=getattr(meta, "prompt_tokens", 0),
+        completion_tokens=getattr(meta, "completion_tokens", 0),
         duration_ms=meta.duration_ms,
         strategy=meta.strategy,
         detail=detail,
@@ -81,6 +83,14 @@ def node_act(state: AgentState) -> str:
     return "verify"
 
 
+def _budget_used(state: AgentState) -> float:
+    """已消耗 token 占预算的比例。"""
+    budget = settings.AGENT_TOKEN_BUDGET
+    if budget <= 0:
+        return 0.0
+    return state.tokens / budget
+
+
 def node_verify(state: AgentState) -> str:
     """校验：确定性规则 + 可选的大模型语义评审。"""
     state.rendered_text = render_resume(state.draft, state.plan.section_order if state.plan else None)
@@ -94,7 +104,9 @@ def node_verify(state: AgentState) -> str:
     )
     detail = f"确定性校验：{'通过' if report.passed else '未通过'}，问题 {len(report.issues)} 条"
 
-    if settings.AGENT_ENABLE_JUDGE and not settings.AGENT_MOCK:
+    # 语义评审是可选的质量增强：预算吃紧时先砍它，保住确定性校验这条底线
+    budget_exhausted = _budget_used(state) >= 1.0
+    if settings.AGENT_ENABLE_JUDGE and not settings.AGENT_MOCK and not budget_exhausted:
         try:
             judge_report, meta = tools.judge_draft(
                 state.jd, state.profile, state.draft, state.rendered_text,
@@ -106,6 +118,11 @@ def node_verify(state: AgentState) -> str:
         except LLMError as e:
             # 评审失败不影响主流程，只记录
             state.log(StepTrace(node="verify", tool="judge_draft", status="failed", detail=str(e)[:200]))
+    elif budget_exhausted:
+        state.log(StepTrace(
+            node="verify", tool="judge_draft", status="skipped",
+            detail=f"token 预算已用尽（{state.tokens}/{settings.AGENT_TOKEN_BUDGET}），跳过语义评审",
+        ))
 
     state.report = report
     state.scores = dict(report.scores)
@@ -123,6 +140,15 @@ def node_verify(state: AgentState) -> str:
     if state.retry_count >= settings.AGENT_MAX_RETRIES:
         state.degraded = True
         state.degraded_reason = "校验未通过且修复次数已用尽：" + "；".join(state.blockers()[:3])
+        _emit(state, {"event": "degraded", "reason": state.degraded_reason})
+        return "finalize"
+    # 修复一轮要重传整份上下文，成本最高；预算接近上限时直接交付，避免为质量赌上成本
+    if _budget_used(state) >= settings.AGENT_BUDGET_REPAIR_CUTOFF:
+        state.degraded = True
+        state.degraded_reason = (
+            f"token 预算接近上限（{state.tokens}/{settings.AGENT_TOKEN_BUDGET}），"
+            "跳过修复直接交付当前版本：" + "；".join(state.blockers()[:2])
+        )
         _emit(state, {"event": "degraded", "reason": state.degraded_reason})
         return "finalize"
     return "repair"
@@ -144,30 +170,24 @@ def node_repair(state: AgentState) -> str:
 
 
 def node_finalize(state: AgentState) -> str:
-    """收尾：自我介绍 + 改写说明。"""
+    """收尾：自我介绍 + 改写说明合并为一次调用，省掉一份重复上下文。"""
     try:
-        pitch, meta = tools.generate_interview(
-            state.jd, state.profile, state.plan, state.job_type,
-            state.jd_text, state.resume_text,
+        result, meta = tools.generate_final_deliverables(
+            state.jd, state.profile, state.plan, state.draft, state.job_type,
+            state.scores, state.jd_text, state.resume_text,
         )
-        state.interview_text = pitch.text.strip()
-        _log(state, "finalize", "generate_interview", meta)
+        state.interview_text = result.interview.strip()
+        state.review_notes_text = render_review_notes(
+            [(i.change, i.reason) for i in result.review_notes]
+        )
+        _log(state, "finalize", "generate_final_deliverables", meta)
     except LLMError as e:
         state.interview_text = ""
-        state.log(StepTrace(node="finalize", tool="generate_interview", status="failed", detail=str(e)[:200]))
-
-    try:
-        notes, meta = tools.write_review_notes(
-            state.jd, state.profile, state.plan, state.draft, state.scores,
-            state.jd_text, state.resume_text,
-        )
-        state.review_notes_text = render_review_notes(
-            [(i.change, i.reason) for i in notes.items]
-        )
-        _log(state, "finalize", "write_review_notes", meta)
-    except LLMError as e:
         state.review_notes_text = ""
-        state.log(StepTrace(node="finalize", tool="write_review_notes", status="failed", detail=str(e)[:200]))
+        state.log(StepTrace(
+            node="finalize", tool="generate_final_deliverables",
+            status="failed", detail=str(e)[:200],
+        ))
 
     return "END"
 
@@ -224,6 +244,8 @@ def run_agent(
         interview_text=state.interview_text,
         review_notes=state.review_notes_text,
         tokens=state.tokens,
+        prompt_tokens=state.prompt_tokens,
+        completion_tokens=state.completion_tokens,
         iterations=state.retry_count + 1,
         degraded=state.degraded,
         degraded_reason=state.degraded_reason,

@@ -40,6 +40,8 @@ class AgentRun(Base):
     status: Mapped[str] = mapped_column(String(24), default="ok")       # ok / degraded / failed
     iterations: Mapped[int] = mapped_column(Integer, default=1)         # 含修复轮次
     total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)       # 输入 token，用于成本归因
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)   # 输出 token
     degraded: Mapped[bool] = mapped_column(Boolean, default=False)
     degraded_reason: Mapped[str] = mapped_column(Text, default="")
     scores: Mapped[str] = mapped_column(Text, default="{}")            # JSON 字符串

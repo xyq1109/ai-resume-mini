@@ -25,6 +25,8 @@ class LLMError(Exception):
 @dataclass
 class CallMeta:
     tokens: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     duration_ms: int = 0
     strategy: str = ""
     repaired: bool = False
@@ -89,7 +91,7 @@ def _extract_payload(resp: Any, tool_name: str) -> str | None:
 
 
 def _call_once(messages: list[dict[str, str]], tool_name: str, description: str,
-               schema: Type[BaseModel], temperature: float, strategy: str) -> tuple[str, int]:
+               schema: Type[BaseModel], temperature: float, strategy: str) -> tuple[str, int, int, int]:
     client = _get_client()
     kwargs: dict[str, Any] = {
         "model": settings.DEEPSEEK_MODEL,
@@ -116,12 +118,15 @@ def _call_once(messages: list[dict[str, str]], tool_name: str, description: str,
 
     resp = client.chat.completions.create(**kwargs)
     payload = _extract_payload(resp, tool_name)
-    tokens = resp.usage.total_tokens if getattr(resp, "usage", None) else 0
-    return payload or "", tokens
+    usage = getattr(resp, "usage", None)
+    total = usage.total_tokens if usage else 0
+    prompt_tokens = getattr(usage, "prompt_tokens", 0) if usage else 0
+    completion_tokens = getattr(usage, "completion_tokens", 0) if usage else 0
+    return payload or "", total, prompt_tokens, completion_tokens
 
 
 def _call_with_retry(messages: list[dict[str, str]], tool_name: str, description: str,
-                     schema: Type[BaseModel], temperature: float) -> tuple[str, int, str]:
+                     schema: Type[BaseModel], temperature: float) -> tuple[str, int, int, int, str]:
     """带瞬时错误重试与策略降级的单次结构化调用。"""
     start_idx = _strategy_cache.get(tool_name, 0)
     last_error: Exception | None = None
@@ -130,11 +135,13 @@ def _call_with_retry(messages: list[dict[str, str]], tool_name: str, description
         strategy = STRATEGIES[idx]
         for attempt in range(3):
             try:
-                payload, tokens = _call_once(messages, tool_name, description, schema, temperature, strategy)
+                payload, total, pt, ct = _call_once(
+                    messages, tool_name, description, schema, temperature, strategy
+                )
                 if not payload.strip():
                     raise LLMError(f"策略 {strategy} 未返回内容")
                 _strategy_cache[tool_name] = idx
-                return payload, tokens, strategy
+                return payload, total, pt, ct, strategy
             except LLMError as e:
                 last_error = e
                 break  # 该策略拿不到内容，换下一档
@@ -174,8 +181,10 @@ def call_structured(
             strategy="mock",
         )
 
-    payload, tokens, strategy = _call_with_retry(messages, tool_name, description, schema, temperature)
-    meta = CallMeta(tokens=tokens, strategy=strategy)
+    payload, tokens, pt, ct, strategy = _call_with_retry(
+        messages, tool_name, description, schema, temperature
+    )
+    meta = CallMeta(tokens=tokens, prompt_tokens=pt, completion_tokens=ct, strategy=strategy)
 
     try:
         instance = schema.model_validate(_loads(payload))
@@ -192,10 +201,12 @@ def call_structured(
                 ),
             },
         ]
-        payload2, tokens2, strategy2 = _call_with_retry(
+        payload2, tokens2, pt2, ct2, strategy2 = _call_with_retry(
             repair_messages, tool_name, description, schema, temperature
         )
         meta.tokens += tokens2
+        meta.prompt_tokens += pt2
+        meta.completion_tokens += ct2
         meta.strategy = strategy2
         meta.repaired = True
         try:

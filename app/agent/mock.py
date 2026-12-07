@@ -255,32 +255,28 @@ def stub(tool_name: str, ctx: dict[str, Any]) -> dict[str, Any]:
         base = draft if (tool_name == "repair_resume" and draft) else profile
         return _rewrite(base, _jd_keywords(jd_text))
 
-    if tool_name == "generate_interview":
+    if tool_name == "generate_final_deliverables":
         profile = ctx.get("profile") or {}
         jd = ctx.get("jd") or {}
+        scores = ctx.get("scores") or {}
         name = profile.get("name") or "我"
         role = jd.get("role_title") or f"{job_type}岗位"
         keywords = (jd.get("keywords") or [])[:3]
         focus = "、".join(keywords) if keywords else "相关技术"
+        coverage = round(float(scores.get("keyword_coverage", 0)) * 100)
         return {
-            "text": (
+            "interview": (
                 f"面试官您好，我是{name}，本次应聘的是{role}。"
                 f"在校期间我做过多个真实项目，主要围绕{focus}展开，"
                 f"能够独立完成接口开发、数据处理与部署上线。"
                 f"我习惯把事情做闭环，遇到问题会主动定位并验证，"
                 f"也很愿意和团队对齐需求。希望能在贵司的{role}岗位上继续深入。"
-            )
-        }
-
-    if tool_name == "write_review_notes":
-        scores = ctx.get("scores") or {}
-        coverage = round(float(scores.get("keyword_coverage", 0)) * 100)
-        return {
-            "items": [
+            ),
+            "review_notes": [
                 {"change": "按 JD 关键词强化了经历描述", "reason": f"关键词覆盖率约 {coverage}%"},
                 {"change": "把每段经历改写为模块化要点", "reason": "便于面试官快速扫读"},
                 {"change": "保留原有板块与时间线", "reason": "不编造经历，避免面试被追问"},
-            ]
+            ],
         }
 
     if tool_name == "judge_draft":

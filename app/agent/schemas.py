@@ -90,17 +90,20 @@ class OptimizedResume(BaseModel):
     blocks: list[ResumeBlock] = Field(default_factory=list, description="板块列表，标题必须与原文一致")
 
 
-class InterviewPitch(BaseModel):
-    text: str = Field(description="60 秒面试自我介绍，200 字左右，纯文本")
-
-
 class ReviewNote(BaseModel):
     change: str = Field(description="改了什么")
     reason: str = Field(description="为什么这么改")
 
 
-class ReviewNotes(BaseModel):
-    items: list[ReviewNote] = Field(default_factory=list, description="3-5 条改写说明")
+class FinalDeliverables(BaseModel):
+    """收尾产物：自我介绍与改写说明合并成一次调用。
+
+    两者互不依赖但都要读同一份简历与岗位画像，合并后只需上传一份上下文，
+    省掉一整轮重复输入 token。
+    """
+
+    interview: str = Field(description="60 秒面试自我介绍，200 字左右，纯文本不分点")
+    review_notes: list[ReviewNote] = Field(default_factory=list, description="3-5 条改写说明")
 
 
 # ---------- 校验 ----------
@@ -112,7 +115,30 @@ class Issue(BaseModel):
     evidence: str = Field(default="", description="原文或成稿中的证据片段")
 
 
+class JudgeIssue(BaseModel):
+    """语义评审的问题。code 限定枚举，避免评审自创类别导致误判。"""
+
+    code: Literal["fabricated_fact", "experience_lost", "section_lost", "redundancy", "jd_mismatch"] = Field(
+        description=(
+            "fabricated_fact=编造原文没有的经历/技能/数字；"
+            "experience_lost=经历丢失；section_lost=板块丢失；"
+            "redundancy=明显冗余重复；jd_mismatch=与 JD 严重脱节"
+        )
+    )
+    severity: Literal["blocker", "warning"] = Field(default="warning")
+    message: str = Field(description="问题描述")
+    evidence: str = Field(default="", description="原文或成稿中的证据片段")
+
+
 class VerificationReport(BaseModel):
     passed: bool = Field(description="是否存在 blocker 级问题")
     issues: list[Issue] = Field(default_factory=list)
+    scores: dict[str, float] = Field(default_factory=dict, description="各项指标得分，0-1")
+
+
+class JudgeReport(BaseModel):
+    """语义评审报告：字段与 VerificationReport 对齐，但问题类别受枚举约束。"""
+
+    passed: bool = Field(description="是否存在 blocker 级问题")
+    issues: list[JudgeIssue] = Field(default_factory=list)
     scores: dict[str, float] = Field(default_factory=dict, description="各项指标得分，0-1")

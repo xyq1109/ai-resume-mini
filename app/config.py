@@ -35,5 +35,11 @@ class Settings:
     MAX_JD_CHARS: int = int(os.getenv("MAX_JD_CHARS", "6000"))
     MAX_RESUME_CHARS: int = int(os.getenv("MAX_RESUME_CHARS", "20000"))
 
+    # ---------- 成本治理 ----------
+    # 单次生成允许消耗的 token 预算；超出后跳过可选的语义评审，避免长简历成本失控
+    AGENT_TOKEN_BUDGET: int = int(os.getenv("AGENT_TOKEN_BUDGET", "40000"))
+    # 预算紧张时（已用超过该比例）不再进入修复循环，直接交付当前最好的一版
+    AGENT_BUDGET_REPAIR_CUTOFF: float = float(os.getenv("AGENT_BUDGET_REPAIR_CUTOFF", "0.7"))
+
 
 settings = Settings()

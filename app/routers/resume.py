@@ -77,6 +77,8 @@ def _persist(db: Session, user_id: int, body: GenerateRequest, result) -> dict:
         status="degraded" if result.degraded else "ok",
         iterations=result.iterations,
         total_tokens=result.tokens,
+        prompt_tokens=result.prompt_tokens,
+        completion_tokens=result.completion_tokens,
         degraded=result.degraded,
         degraded_reason=result.degraded_reason,
         scores=json.dumps(result.scores, ensure_ascii=False),

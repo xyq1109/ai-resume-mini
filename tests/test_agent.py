@@ -13,6 +13,7 @@ from app.agent import checks
 from app.agent.graph import run_agent
 from app.agent.render import render_resume
 from app.agent.schemas import (
+    JudgeReport,
     OptimizedResume,
     ResumeBlock,
     ResumeBullet,
@@ -182,6 +183,57 @@ class TestChecks(unittest.TestCase):
         self.assertNotIn("keyword_gap", codes)
         self.assertTrue(report.passed)
         self.assertEqual(report.scores["keyword_coverage"], 1.0)
+
+
+class TestJudgeGuard(unittest.TestCase):
+    """语义评审是概率性的：它自创的 blocker 类别不得触发昂贵的修复轮次。"""
+
+    def _deterministic(self):
+        return checks.VerificationReport(passed=True, issues=[], scores={"keyword_coverage": 1.0})
+
+    def test_unknown_blocker_is_downgraded(self):
+        """评审自创的类别（枚举外）必须降级为提示，不能让校验不通过。"""
+        judge = JudgeReport.model_validate({
+            "passed": False,
+            "issues": [{
+                "code": "redundancy",
+                "severity": "blocker",
+                "message": "成稿缺少自我介绍板块",
+                "evidence": "",
+            }],
+            "scores": {},
+        })
+        merged = checks.merge_reports(self._deterministic(), judge)
+        self.assertTrue(merged.passed, "评审自创类别不应导致校验不通过")
+        severities = {i.code: i.severity for i in merged.issues}
+        self.assertEqual(severities["redundancy"], "warning")
+
+    def test_known_blocker_is_kept(self):
+        """编造事实属于确定性校验器也认的类别，评审报告的 blocker 必须保留。"""
+        judge = JudgeReport.model_validate({
+            "passed": False,
+            "issues": [{
+                "code": "fabricated_fact",
+                "severity": "blocker",
+                "message": "编造了原文没有的技能",
+                "evidence": "Kubernetes",
+            }],
+            "scores": {},
+        })
+        merged = checks.merge_reports(self._deterministic(), judge)
+        self.assertFalse(merged.passed)
+        self.assertIn("fabricated_fact", {i.code for i in merged.issues})
+
+    def test_judge_code_enum_rejects_invention(self):
+        """评审不能发明枚举外的问题类别，这是白名单生效的前提。"""
+        from pydantic import ValidationError
+
+        with self.assertRaises(ValidationError):
+            JudgeReport.model_validate({
+                "passed": False,
+                "issues": [{"code": "要求补充自我介绍", "severity": "blocker", "message": "x"}],
+                "scores": {},
+            })
 
 
 class TestRender(unittest.TestCase):
