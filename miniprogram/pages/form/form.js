@@ -1,6 +1,7 @@
 const api = require("../../utils/api");
 
 const STORAGE_KEY = "form_draft";
+const CONSENT_KEY = "privacy_agreed";
 
 Page({
   data: {
@@ -10,6 +11,7 @@ Page({
     progressText: "",
     jobTypes: ["技术岗", "产品岗", "运营岗", "设计岗", "其他"],
     jobTypeIndex: 0,
+    agreed: false,
   },
 
   onLoad() {
@@ -20,6 +22,23 @@ Page({
         resume: draft.resume || "",
       });
     }
+    this.setData({ agreed: !!wx.getStorageSync(CONSENT_KEY) });
+  },
+
+  onConsentChange(e) {
+    const agreed = (e.detail.value || []).includes("agreed");
+    this.setData({ agreed });
+    if (agreed) {
+      wx.setStorageSync(CONSENT_KEY, true);
+      // 留痕：把同意时刻记录到服务端
+      api.agreePrivacy().catch(() => {});
+    } else {
+      wx.removeStorageSync(CONSENT_KEY);
+    }
+  },
+
+  openPolicy() {
+    wx.navigateTo({ url: "/pages/privacy/privacy" });
   },
 
   onJdInput(e) {
@@ -64,10 +83,14 @@ Page({
   },
 
   async submit() {
-    const { jd, resume, loading } = this.data;
+    const { jd, resume, loading, agreed } = this.data;
     if (loading) return;
     if (!jd.trim() || !resume.trim()) {
       wx.showToast({ title: "请把两段内容都填上", icon: "none" });
+      return;
+    }
+    if (!agreed) {
+      wx.showToast({ title: "请先阅读并同意隐私政策", icon: "none" });
       return;
     }
 

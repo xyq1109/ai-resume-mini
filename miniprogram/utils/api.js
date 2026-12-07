@@ -1,65 +1,105 @@
 const app = getApp();
 
-function request(path, { method = "GET", data = {} } = {}) {
+/**
+ * 统一请求头：开发模式带 mock 用户，正式环境带 JWT。
+ * 不再把任何身份信息以明文形式交给客户端自行填写。
+ */
+function authHeaders(extra = {}) {
+  if (app.globalData.token) {
+    return { Authorization: `Bearer ${app.globalData.token}`, ...extra };
+  }
+  return { "X-Mock-User-Id": app.globalData.mockUserId || "dev-user", ...extra };
+}
+
+/** 401 时清掉失效 token 并重新登录一次；仍失败则交给调用方处理。 */
+function withReauth(doRequest) {
   return new Promise((resolve, reject) => {
-    wx.request({
-      url: app.globalData.apiBase + path,
-      method,
-      data,
-      header: {
-        "X-Mock-User-Id": app.globalData.mockUserId,
-      },
-      success(res) {
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          resolve(res.data);
-        } else {
-          const err = (res.data && res.data.detail) || `请求失败 ${res.statusCode}`;
-          if (res.statusCode !== 429) {
-            wx.showToast({ title: err, icon: "none" });
+    const attempt = (retried) => {
+      doRequest()
+        .then(resolve)
+        .catch(async (err) => {
+          if (err && err.statusCode === 401 && !retried) {
+            app.clearToken();
+            try {
+              await app.ensureLogin(true);
+              attempt(true);
+              return;
+            } catch (e) {
+              reject(err);
+              return;
+            }
           }
-          reject({ statusCode: res.statusCode, detail: err });
-        }
-      },
-      fail(err) {
-        wx.showToast({ title: "网络错误，请检查后端是否启动", icon: "none" });
-        reject(err);
-      },
-    });
+          reject(err);
+        });
+    };
+    attempt(false);
   });
 }
 
+function request(path, { method = "GET", data = {} } = {}) {
+  return withReauth(
+    () =>
+      new Promise((resolve, reject) => {
+        wx.request({
+          url: app.globalData.apiBase + path,
+          method,
+          data,
+          header: authHeaders(),
+          success(res) {
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              resolve(res.data);
+            } else {
+              const err = (res.data && res.data.detail) || `请求失败 ${res.statusCode}`;
+              if (res.statusCode !== 429 && res.statusCode !== 401) {
+                wx.showToast({ title: err, icon: "none" });
+              }
+              reject({ statusCode: res.statusCode, detail: err });
+            }
+          },
+          fail(err) {
+            wx.showToast({ title: "网络错误，请检查后端是否启动", icon: "none" });
+            reject(err);
+          },
+        });
+      })
+  );
+}
+
 function uploadPdf(filePath) {
-  return new Promise((resolve, reject) => {
-    wx.uploadFile({
-      url: app.globalData.apiBase + "/api/parse-pdf",
-      filePath: filePath,
-      name: "file",
-      header: {
-        "X-Mock-User-Id": app.globalData.mockUserId,
-      },
-      success(res) {
-        try {
-          const data = JSON.parse(res.data);
-          if (res.statusCode >= 200 && res.statusCode < 300) {
-            resolve(data);
-          } else {
-            wx.showToast({
-              title: data.detail || "解析失败",
-              icon: "none",
-            });
-            reject(data);
-          }
-        } catch (e) {
-          wx.showToast({ title: "解析返回格式错误", icon: "none" });
-          reject(e);
-        }
-      },
-      fail(err) {
-        wx.showToast({ title: "上传失败，请检查后端", icon: "none" });
-        reject(err);
-      },
-    });
-  });
+  return withReauth(
+    () =>
+      new Promise((resolve, reject) => {
+        wx.uploadFile({
+          url: app.globalData.apiBase + "/api/parse-pdf",
+          filePath: filePath,
+          name: "file",
+          header: authHeaders(),
+          success(res) {
+            try {
+              const data = JSON.parse(res.data);
+              if (res.statusCode >= 200 && res.statusCode < 300) {
+                resolve(data);
+              } else {
+                if (res.statusCode !== 401) {
+                  wx.showToast({
+                    title: data.detail || "解析失败",
+                    icon: "none",
+                  });
+                }
+                reject({ statusCode: res.statusCode, detail: data.detail });
+              }
+            } catch (e) {
+              wx.showToast({ title: "解析返回格式错误", icon: "none" });
+              reject(e);
+            }
+          },
+          fail(err) {
+            wx.showToast({ title: "上传失败，请检查后端", icon: "none" });
+            reject(err);
+          },
+        });
+      })
+  );
 }
 
 function decodeChunk(arrayBuffer) {
@@ -121,10 +161,7 @@ function generateStream(payload, { onEvent } = {}) {
       method: "POST",
       data: payload,
       enableChunked: true,
-      header: {
-        "Content-Type": "application/json",
-        "X-Mock-User-Id": app.globalData.mockUserId,
-      },
+      header: authHeaders({ "Content-Type": "application/json" }),
       success(res) {
         if (settled) return;
         if (res.statusCode < 200 || res.statusCode >= 300) {
@@ -175,4 +212,7 @@ module.exports = {
   history: () => request("/api/history"),
   deleteHistory: (id) => request("/api/history/" + id, { method: "DELETE" }),
   uploadPdf,
+  agreePrivacy: () => request("/auth/privacy-consent", { method: "POST" }),
+  exportData: () => request("/api/privacy/export"),
+  deleteAccount: () => request("/api/privacy/account", { method: "DELETE" }),
 };

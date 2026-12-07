@@ -34,3 +34,17 @@
   line-height: 1.6;
   box-sizing: border-box;
 }
+.consent {
+  display: flex;
+  align-items: center;
+  font-size: 24rpx;
+  color: #666;
+  padding: 8rpx 8rpx 24rpx;
+}
+.consent-label {
+  display: flex;
+  align-items: center;
+}
+.consent-link {
+  color: #2b5aed;
+}

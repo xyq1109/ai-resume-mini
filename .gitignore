@@ -9,8 +9,9 @@ venv/
 # 环境变量（含 API Key，绝对不能上传）
 .env
 
-# 数据库文件
+# 数据库文件（含明文/密文简历内容，绝不能上传）
 *.db
+*.db.bak-*
 resume.db
 
 # IDE

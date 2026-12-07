@@ -12,9 +12,18 @@
   </view>
 
   <view class="card">
-    <view class="row"><text>当前版本</text><text class="tip">MVP 0.1.0</text></view>
+    <view class="row"><text>当前版本</text><text class="tip">0.2.0</text></view>
     <view class="row"><text>后端</text><text class="tip">FastAPI + DeepSeek</text></view>
   </view>
 
-  <view class="privacy-tip">你的简历数据仅用于本次生成，不会被存储用于其他用途。</view>
+  <view class="card">
+    <view class="row link" bindtap="openPolicy"><text>隐私政策</text><text class="arrow">›</text></view>
+    <view class="row link" bindtap="exportData"><text>导出我的数据</text><text class="arrow">›</text></view>
+    <view class="row link danger" bindtap="deleteAccount"><text>注销账号并删除全部数据</text><text class="arrow">›</text></view>
+  </view>
+
+  <view class="privacy-tip">
+    你的简历与 JD 会加密存储在你的账号下，默认保留 90 天后自动删除，仅用于本次生成。
+    你可随时删除单条记录、导出数据或注销账号。详见《隐私政策》。
+  </view>
 </view>

@@ -35,6 +35,16 @@
     />
   </view>
 
+  <view class="consent">
+    <checkbox-group bindchange="onConsentChange">
+      <label class="consent-label">
+        <checkbox value="agreed" checked="{{agreed}}" color="#2b5aed" />
+        <text>我已阅读并同意</text>
+      </label>
+    </checkbox-group>
+    <text class="consent-link" bindtap="openPolicy">《隐私政策》</text>
+  </view>
+
   <button class="btn-primary" loading="{{loading}}" bindtap="submit">
     {{loading ? progressText : "开始生成"}}
   </button>

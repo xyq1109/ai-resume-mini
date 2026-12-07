@@ -4,7 +4,8 @@
     "pages/form/form",
     "pages/result/result",
     "pages/history/history",
-    "pages/profile/profile"
+    "pages/profile/profile",
+    "pages/privacy/privacy"
   ],
   "window": {
     "backgroundTextStyle": "light",

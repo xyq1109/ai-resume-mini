@@ -2,16 +2,27 @@ from datetime import datetime
 from sqlalchemy import String, Text, DateTime, ForeignKey, Integer, Boolean, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
+from app.services.security import EncryptedText
 
 
 class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    openid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # openid 不明文存储：登录时用 hash_openid() 计算后查库
+    openid_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # 兼容旧数据的明文 openid，迁移后置空，不再写入
+    openid: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    # 用户同意隐私政策的时刻，用于合规留痕
+    privacy_agreed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
-    generations: Mapped[list["Generation"]] = relationship(back_populates="user")
+    generations: Mapped[list["Generation"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    agent_runs: Mapped[list["AgentRun"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class Generation(Base):
@@ -19,10 +30,11 @@ class Generation(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    jd_text: Mapped[str] = mapped_column(Text)
-    resume_text: Mapped[str] = mapped_column(Text)
-    optimized_text: Mapped[str] = mapped_column(Text, default="")
-    interview_text: Mapped[str] = mapped_column(Text, default="")
+    # 以下四列都含个人简历内容，属 PII，落库加密
+    jd_text: Mapped[str] = mapped_column(EncryptedText)
+    resume_text: Mapped[str] = mapped_column(EncryptedText)
+    optimized_text: Mapped[str] = mapped_column(EncryptedText, default="")
+    interview_text: Mapped[str] = mapped_column(EncryptedText, default="")
     tokens_used: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -43,7 +55,10 @@ class AgentRun(Base):
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)       # 输入 token，用于成本归因
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)   # 输出 token
     degraded: Mapped[bool] = mapped_column(Boolean, default=False)
-    degraded_reason: Mapped[str] = mapped_column(Text, default="")
-    scores: Mapped[str] = mapped_column(Text, default="{}")            # JSON 字符串
-    steps: Mapped[str] = mapped_column(Text, default="[]")             # JSON 字符串
+    # 轨迹里会引用简历原文片段（如编造证据），因此同样加密
+    degraded_reason: Mapped[str] = mapped_column(EncryptedText, default="")
+    scores: Mapped[str] = mapped_column(Text, default="{}")            # JSON 字符串，仅数值
+    steps: Mapped[str] = mapped_column(EncryptedText, default="[]")    # JSON 字符串，含原文片段
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    user: Mapped["User"] = relationship(back_populates="agent_runs")

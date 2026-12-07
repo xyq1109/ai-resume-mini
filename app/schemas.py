@@ -21,5 +21,6 @@ class GenerationOut(BaseModel):
 
 
 class LoginResponse(BaseModel):
-    token: str          # MVP 阶段直接用 user_id 当 token，上线可换成 JWT
+    token: str          # JWT，含签名与有效期
     remaining_today: int
+    expires_in: int = 0  # token 剩余有效秒数

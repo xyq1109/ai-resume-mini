@@ -13,7 +13,30 @@ class Settings:
     WX_SECRET: str = os.getenv("WX_SECRET", "")
 
     DAILY_FREE_LIMIT: int = int(os.getenv("DAILY_FREE_LIMIT", "3"))
-    DEV_MODE: bool = os.getenv("DEV_MODE", "true").lower() == "true"
+    # 开发模式：true 时跳过微信登录，用 X-Mock-User-Id 识别用户（仅限本地）
+    DEV_MODE: bool = os.getenv("DEV_MODE", "false").lower() == "true"
+
+    # ---------- 鉴权 ----------
+    # JWT 签名密钥，生产模式必须配置且不少于 32 位
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "")
+    # token 有效期（分钟），默认 7 天
+    JWT_EXPIRE_MINUTES: int = int(os.getenv("JWT_EXPIRE_MINUTES", str(60 * 24 * 7)))
+    # openid 哈希用的 pepper，生产模式必须配置且不少于 32 位
+    OPENID_PEPPER: str = os.getenv("OPENID_PEPPER", "")
+
+    # ---------- 隐私合规 ----------
+    # PII 字段加密密钥（Fernet），生产模式必须配置
+    DATA_ENCRYPTION_KEY: str = os.getenv("DATA_ENCRYPTION_KEY", "")
+    # 历史记录保留天数，到期自动清理；0 表示不清理
+    DATA_RETENTION_DAYS: int = int(os.getenv("DATA_RETENTION_DAYS", "90"))
+
+    # ---------- 网络 ----------
+    # 允许跨域的来源，逗号分隔；生产模式不允许通配
+    CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "")
+    # 对外访问地址，用于校验是否为 https
+    PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "")
+    # 是否信任反向代理传来的 X-Forwarded-Proto（仅在你自己的 nginx 后面开启）
+    TRUST_PROXY_HEADERS: bool = os.getenv("TRUST_PROXY_HEADERS", "false").lower() == "true"
 
     # ---------- Agent 工作流 ----------
     # true：走 analyze→plan→act→verify→repair 状态机；false：回退到单轮调用

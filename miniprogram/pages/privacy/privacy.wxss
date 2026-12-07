@@ -1,0 +1,25 @@
+.title {
+  font-size: 36rpx;
+  font-weight: 600;
+  color: #222;
+}
+.updated {
+  font-size: 24rpx;
+  color: #999;
+  margin-top: 8rpx;
+  margin-bottom: 24rpx;
+}
+.section {
+  margin-bottom: 28rpx;
+}
+.h {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #2b5aed;
+  margin-bottom: 8rpx;
+}
+.p {
+  font-size: 26rpx;
+  color: #444;
+  line-height: 1.7;
+}

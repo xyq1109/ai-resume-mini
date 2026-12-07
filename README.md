@@ -108,20 +108,28 @@ ai-resume-mini/
 │   │   ├── state.py       # 运行状态与步骤 trace
 │   │   └── mock.py        # 离线桩函数
 │   ├── routers/
-│   │   ├── auth.py        # 登录接口
-│   │   └── resume.py      # 生成 + 历史 + PDF 解析 + Agent 轨迹
+│   │   ├── auth.py        # 登录、当前用户、隐私授权留痕
+│   │   └── resume.py      # 生成 + 历史 + PDF 解析 + Agent 轨迹 + 数据导出/注销
 │   └── services/
 │       ├── llm.py         # 单轮调用（降级路径）
-│       └── limiter.py     # 每日免费次数限流
+│       ├── limiter.py     # 每日免费次数限流
+│       ├── security.py    # JWT、openid 哈希、PII 字段加密、启动校验
+│       └── retention.py   # 保留期清理、数据导出、账号注销
 ├── miniprogram/           # 微信小程序前端
 │   ├── app.js / app.json / app.wxss
-│   ├── utils/api.js       # 接口封装
+│   ├── config.js          # 按环境解析接口地址（非开发环境强制 HTTPS）
+│   ├── utils/api.js       # 接口封装（自动带 token、401 重登）
 │   └── pages/
 │       ├── index/         # 首页
-│       ├── form/          # 填写 JD + 简历 + PDF 上传
+│       ├── form/          # 填写 JD + 简历 + PDF 上传 + 隐私授权
 │       ├── result/        # 结果展示 + 改写说明
 │       ├── history/       # 历史记录（长按删除）
-│       └── profile/      # 我的
+│       ├── profile/       # 我的（导出数据、注销账号）
+│       └── privacy/       # 隐私政策
+├── scripts/
+│   └── migrate_security.py  # 历史明文数据迁移到加密存储
+├── deploy/
+│   └── nginx.conf.example   # HTTPS 终止 + SSE 反代配置样例
 ├── tests/                 # 离线测试
 ├── evals/                 # 评测集、指标与运行器
 │   ├── dataset.py         # 24 条标注样本（含 6 条对抗样本）
@@ -139,13 +147,35 @@ pip install -r requirements.txt
 
 # 2. 配置环境变量
 cp .env.example .env
-# 编辑 .env，填入 DEEPSEEK_API_KEY
+# 编辑 .env，填入 DEEPSEEK_API_KEY；本地开发把 DEV_MODE 改成 true
 
-# 3. 启动后端
+# 3. 本地开发要 JWT / 加密密钥才能走完整链路，生成一套：
+python -c "from app.services.security import generate_keys; [print(f'{k}={v}') for k,v in generate_keys().items()]"
+
+# 4. 启动后端
 uvicorn app.main:app --reload --port 8000
 ```
 
-小程序端用微信开发者工具导入 `miniprogram/` 目录，勾选"不校验合法域名"即可。
+小程序端用微信开发者工具导入 `miniprogram/` 目录，勾选"不校验合法域名"即可（仅开发版有效）。
+
+## 上线部署
+
+```bash
+# 1. 生成密钥并写入 .env（切勿复用示例值，切勿提交进仓库）
+python -c "from app.services.security import generate_keys; [print(f'{k}={v}') for k,v in generate_keys().items()]"
+
+# 2. 迁移历史明文数据（先备份 resume.db）
+python -m scripts.migrate_security --check   # 只统计
+python -m scripts.migrate_security           # 执行迁移
+
+# 3. 启动后端（放在 nginx 后面）
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+```
+
+- nginx 配置见 `deploy/nginx.conf.example`（HTTPS 终止 + SSE 关闭缓冲）
+- 小程序后台需配置 request 合法域名与 uploadFile 合法域名，且域名必须已备案
+- `miniprogram/config.js` 里的 `PROD_API_BASE` 换成你的 https 域名
+- **生产模式（`DEV_MODE=false`）下密钥或配置缺失会直接拒绝启动**，不会带着明文凭证或明文 PII 上线
 
 ## 核心设计
 
@@ -155,16 +185,34 @@ uvicorn app.main:app --reload --port 8000
 - **Prompt 工程**：保留原简历结构，针对岗位类型优化，不编造经历；硬约束由校验器机器判定
 - **PDF 解析**：pdfplumber 提取文字，用户不用手动复制
 
+## 安全与隐私
+
+| 风险 | 做法 |
+|---|---|
+| token 可伪造 | HS256 JWT（`sub`/`iat`/`exp`/`jti`），签名与有效期服务端校验；明文 user_id 彻底废弃 |
+| 越权访问 | 所有数据接口按 `user_id` 过滤，轨迹与历史均不可跨用户读取 |
+| openid 泄露 | 库内只存 HMAC-SHA256 哈希，不存明文 openid |
+| 简历明文入库 | JD、简历、成稿、轨迹用 Fernet 加密存储（`EncryptedText` 列类型，业务代码无感知）；历史明文可平滑读取 |
+| 明文传输 | 生产模式拒绝非 HTTPS 请求；下发 HSTS、`nosniff`、`DENY`、`no-referrer`、`no-store` |
+| 数据无限期留存 | `DATA_RETENTION_DAYS`（默认 90 天）到期自动清理；删除记录时连带删除关联轨迹 |
+| 用户无法行使权利 | 提供数据导出与账号注销接口；注销后旧 token 立即失效 |
+| 隐私声明与实现不符 | 隐私政策页与 profile 页说明改为与实现一致（加密存储、保留期、可导出可注销） |
+| 微信错误信息外泄 | `jscode2session` 的 errcode/errmsg 只写服务端日志，不回显客户端 |
+
 ## 接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | /auth/login | 登录，返回 token 和今日剩余次数 |
+| POST | /auth/login | 微信 code 换 JWT，返回今日剩余次数 |
+| GET  | /auth/me | 用已有 token 取当前用户信息与剩余次数 |
+| POST | /auth/privacy-consent | 记录用户同意隐私政策的时刻 |
 | POST | /api/generate | 提交 JD + 简历 + 岗位类型，返回 AI 优化结果与 Agent 指标 |
 | POST | /api/generate/stream | 同上，但以 SSE 流式推送节点进度与最终结果 |
 | GET  | /api/history  | 当前用户历史记录 |
-| DELETE | /api/history/{id} | 删除单条历史记录 |
+| DELETE | /api/history/{id} | 删除单条历史记录（连带删除关联轨迹） |
 | GET  | /api/agent-runs/{id} | 查询某次生成的 Agent 执行轨迹 |
+| GET  | /api/privacy/export | 导出当前用户全部数据 |
+| DELETE | /api/privacy/account | 注销账号并删除全部数据 |
 | POST | /api/parse-pdf | 上传 PDF，返回提取的文字 |
 
 ## 评测

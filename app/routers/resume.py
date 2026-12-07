@@ -13,6 +13,7 @@ from app.schemas import GenerateRequest, GenerationOut
 from app.agent.graph import run_agent
 from app.services.llm import optimize_resume
 from app.services.limiter import count_today, remaining_today
+from app.services.retention import delete_user_account, export_user_data, purge_expired
 from app.routers.auth import get_current_user
 from app.config import settings
 
@@ -201,6 +202,24 @@ def agent_run_detail(
     }
 
 
+@router.get("/privacy/export")
+def export_my_data(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """导出当前用户的全部数据。"""
+    return export_user_data(db, user)
+
+
+@router.delete("/privacy/account")
+def delete_my_account(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """注销账号并删除全部数据，不可恢复。"""
+    return {"ok": True, **delete_user_account(db, user)}
+
+
 @router.get("/history", response_model=List[GenerationOut])
 def history(
     db: Session = Depends(get_db),
@@ -226,6 +245,8 @@ def delete_history(
     ).first()
     if not record:
         raise HTTPException(status_code=404, detail="记录不存在")
+    # 轨迹与生成记录同属一条数据，删记录必须连带删轨迹，否则 PII 会残留
+    db.query(AgentRun).filter(AgentRun.generation_id == gen_id).delete(synchronize_session=False)
     db.delete(record)
     db.commit()
     return {"ok": True}

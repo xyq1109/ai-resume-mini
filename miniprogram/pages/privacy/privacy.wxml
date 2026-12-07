@@ -1,0 +1,41 @@
+<view class="container">
+  <view class="card">
+    <view class="title">隐私政策</view>
+    <view class="updated">更新日期：2026-12-07</view>
+
+    <view class="section">
+      <view class="h">我们收集什么</view>
+      <view class="p">你填写的岗位 JD 与简历原文（含姓名、联系方式、教育与工作经历），以及你上传的 PDF 简历文件。</view>
+    </view>
+
+    <view class="section">
+      <view class="h">数据怎么用</view>
+      <view class="p">仅用于本次简历优化生成：解析岗位要求、改写简历、生成自我介绍与改写说明。不用于训练模型，不用于广告推荐，不向第三方出售。</view>
+    </view>
+
+    <view class="section">
+      <view class="h">数据怎么存</view>
+      <view class="p">简历、JD、生成结果与执行记录在服务端加密存储，微信 openid 以不可逆哈希形式保存，数据库中不出现明文 openid。PDF 文件仅在内存中解析，解析后立即丢弃，不落盘。</view>
+    </view>
+
+    <view class="section">
+      <view class="h">会发给谁</view>
+      <view class="p">简历与 JD 内容会发送给你自己的大模型服务商（DeepSeek）以完成生成。除此之外不发送给任何第三方。</view>
+    </view>
+
+    <view class="section">
+      <view class="h">存多久</view>
+      <view class="p">历史记录默认保留 90 天，到期自动删除。你随时可以在「我的」页面单条删除、导出全部数据或注销账号。</view>
+    </view>
+
+    <view class="section">
+      <view class="h">你的权利</view>
+      <view class="p">你可以随时查看、导出、更正、删除自己的数据，也可以撤回同意。撤回后不再提供生成服务，已存储数据可通过注销账号彻底清除。</view>
+    </view>
+
+    <view class="section">
+      <view class="h">联系方式</view>
+      <view class="p">如对数据处理有疑问，请通过小程序「我的」页面提供的联系方式与开发者联系。</view>
+    </view>
+  </view>
+</view>

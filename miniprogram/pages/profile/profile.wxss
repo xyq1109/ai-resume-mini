@@ -35,3 +35,13 @@
   padding: 40rpx 60rpx;
   line-height: 1.6;
 }
+.link {
+  align-items: center;
+}
+.arrow {
+  color: #bbb;
+  font-size: 32rpx;
+}
+.danger text:first-child {
+  color: #e64340;
+}
