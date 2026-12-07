@@ -2,16 +2,100 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
 from typing import List
 import io
+import json
+import logging
 import pdfplumber
 from app.database import get_db
-from app.models import Generation, User
+from app.models import AgentRun, Generation, User
 from app.schemas import GenerateRequest, GenerationOut
+from app.agent.graph import run_agent
 from app.services.llm import optimize_resume
 from app.services.limiter import count_today, remaining_today
 from app.routers.auth import get_current_user
 from app.config import settings
 
 router = APIRouter(prefix="/api", tags=["resume"])
+logger = logging.getLogger(__name__)
+
+
+def _generate_content(jd_text: str, resume_text: str, job_type: str):
+    """统一出口：默认走 Agent 工作流，可配置回退单轮调用。"""
+    if settings.AGENT_MODE:
+        return run_agent(jd_text, resume_text, job_type)
+    optimized, interview, review_notes, tokens = optimize_resume(jd_text, resume_text, job_type)
+    from app.agent.state import AgentResult
+
+    return AgentResult(
+        optimized_text=optimized,
+        interview_text=interview,
+        review_notes=review_notes,
+        tokens=tokens,
+        iterations=1,
+        degraded=False,
+        degraded_reason="",
+        scores={},
+        steps=[{"node": "legacy", "tool": "single_call", "status": "ok", "tokens": tokens}],
+    )
+
+
+def _validate_and_check_quota(body: GenerateRequest, db: Session, user_id: int) -> None:
+    """入参校验与每日配额检查。"""
+    if not body.jd_text.strip() or not body.resume_text.strip():
+        raise HTTPException(status_code=400, detail="JD 和简历内容不能为空")
+    if len(body.jd_text) > settings.MAX_JD_CHARS:
+        raise HTTPException(status_code=400, detail=f"JD 内容过长（上限 {settings.MAX_JD_CHARS} 字）")
+    if len(body.resume_text) > settings.MAX_RESUME_CHARS:
+        raise HTTPException(status_code=400, detail=f"简历内容过长（上限 {settings.MAX_RESUME_CHARS} 字）")
+
+    used = count_today(db, user_id)
+    if used >= settings.DAILY_FREE_LIMIT:
+        raise HTTPException(status_code=429, detail=f"今日免费次数已用完（{settings.DAILY_FREE_LIMIT} 次/天）")
+
+
+def _persist(db: Session, user_id: int, body: GenerateRequest, result) -> dict:
+    """落库生成记录与 Agent 轨迹，返回接口响应体。"""
+    record = Generation(
+        user_id=user_id,
+        jd_text=body.jd_text,
+        resume_text=body.resume_text,
+        optimized_text=result.optimized_text,
+        interview_text=result.interview_text,
+        tokens_used=result.tokens,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+    run = AgentRun(
+        user_id=user_id,
+        generation_id=record.id,
+        status="degraded" if result.degraded else "ok",
+        iterations=result.iterations,
+        total_tokens=result.tokens,
+        degraded=result.degraded,
+        degraded_reason=result.degraded_reason,
+        scores=json.dumps(result.scores, ensure_ascii=False),
+        steps=json.dumps(result.steps, ensure_ascii=False),
+    )
+    db.add(run)
+    db.commit()
+
+    return {
+        "id": record.id,
+        "optimized_text": result.optimized_text,
+        "interview_text": result.interview_text,
+        "review_notes": result.review_notes,
+        "remaining_today": remaining_today(db, user_id),
+        # 以下为 Agent 工作流新增字段，老前端忽略即可
+        "agent": {
+            "mode": "agent" if settings.AGENT_MODE else "legacy",
+            "iterations": result.iterations,
+            "degraded": result.degraded,
+            "degraded_reason": result.degraded_reason,
+            "scores": result.scores,
+            "tokens": result.tokens,
+        },
+    }
 
 
 @router.post("/generate")
@@ -20,38 +104,41 @@ def generate(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    if not body.jd_text.strip() or not body.resume_text.strip():
-        raise HTTPException(status_code=400, detail="JD 和简历内容不能为空")
-
-    used = count_today(db, user.id)
-    if used >= settings.DAILY_FREE_LIMIT:
-        raise HTTPException(status_code=429, detail=f"今日免费次数已用完（{settings.DAILY_FREE_LIMIT} 次/天）")
+    _validate_and_check_quota(body, db, user.id)
 
     try:
-        optimized, interview, review_notes, tokens = optimize_resume(
-            body.jd_text, body.resume_text, body.job_type
-        )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"大模型调用失败: {e}")
+        result = _generate_content(body.jd_text, body.resume_text, body.job_type)
+    except Exception:
+        logger.exception("生成失败 user_id=%s", user.id)
+        raise HTTPException(status_code=502, detail="生成失败，请稍后重试")
 
-    record = Generation(
-        user_id=user.id,
-        jd_text=body.jd_text,
-        resume_text=body.resume_text,
-        optimized_text=optimized,
-        interview_text=interview,
-        tokens_used=tokens,
-    )
-    db.add(record)
-    db.commit()
-    db.refresh(record)
+    return _persist(db, user.id, body, result)
 
+
+@router.get("/agent-runs/{gen_id}")
+def agent_run_detail(
+    gen_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """查看某次生成的 Agent 执行轨迹，便于排查与演示。"""
+    run = db.query(AgentRun).filter(
+        AgentRun.generation_id == gen_id,
+        AgentRun.user_id == user.id,
+    ).first()
+    if not run:
+        raise HTTPException(status_code=404, detail="没有该次生成的运行记录")
     return {
-        "id": record.id,
-        "optimized_text": optimized,
-        "interview_text": interview,
-        "review_notes": review_notes,
-        "remaining_today": remaining_today(db, user.id),
+        "id": run.id,
+        "generation_id": run.generation_id,
+        "status": run.status,
+        "iterations": run.iterations,
+        "total_tokens": run.total_tokens,
+        "degraded": run.degraded,
+        "degraded_reason": run.degraded_reason,
+        "scores": json.loads(run.scores or "{}"),
+        "steps": json.loads(run.steps or "[]"),
+        "created_at": run.created_at,
     }
 
 
@@ -97,17 +184,24 @@ async def parse_pdf(
     content = await file.read()
     if len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="文件不能超过 10MB")
+    if not content.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="文件不是有效的 PDF")
 
     try:
         text_parts = []
         with pdfplumber.open(io.BytesIO(content)) as pdf:
+            if len(pdf.pages) > 20:
+                raise HTTPException(status_code=400, detail="PDF 页数不能超过 20 页")
             for page in pdf.pages:
                 t = page.extract_text()
                 if t:
                     text_parts.append(t)
         text = "\n".join(text_parts).strip()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"PDF 解析失败: {e}")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("PDF 解析失败")
+        raise HTTPException(status_code=500, detail="PDF 解析失败，请确认文件未损坏")
 
     if not text:
         raise HTTPException(status_code=400, detail="未能从 PDF 中提取到文字（可能是图片版 PDF）")

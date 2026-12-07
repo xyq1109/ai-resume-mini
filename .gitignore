@@ -24,3 +24,6 @@ project.private.config.json
 # 系统
 .DS_Store
 Thumbs.db
+
+# WorkBuddy 本地记忆与工作区数据（不属于项目代码）
+.workbuddy/
