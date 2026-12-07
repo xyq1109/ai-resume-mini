@@ -97,6 +97,11 @@ ai-resume-mini/
 │       ├── history/       # 历史记录（长按删除）
 │       └── profile/      # 我的
 ├── tests/                 # 离线测试
+├── evals/                 # 评测集、指标与运行器
+│   ├── dataset.py         # 24 条标注样本（含 6 条对抗样本）
+│   ├── metrics.py         # 与实现无关的文本级指标
+│   ├── run_eval.py        # 评测运行器（支持 Agent / 基线对比）
+│   └── results/           # 评测报告 latest.md（明细 JSON 不入库）
 └── requirements.txt
 ```
 
@@ -130,14 +135,50 @@ uvicorn app.main:app --reload --port 8000
 |---|---|---|
 | POST | /auth/login | 登录，返回 token 和今日剩余次数 |
 | POST | /api/generate | 提交 JD + 简历 + 岗位类型，返回 AI 优化结果与 Agent 指标 |
+| POST | /api/generate/stream | 同上，但以 SSE 流式推送节点进度与最终结果 |
 | GET  | /api/history  | 当前用户历史记录 |
 | DELETE | /api/history/{id} | 删除单条历史记录 |
 | GET  | /api/agent-runs/{id} | 查询某次生成的 Agent 执行轨迹 |
 | POST | /api/parse-pdf | 上传 PDF，返回提取的文字 |
 
+## 评测
+
+`evals/` 下是一套与实现无关的评测：同一份标注数据，既能跑 Agent 工作流，也能跑单轮基线，用同一把尺子比较。
+
+```bash
+# 离线跑通流程（不请求大模型）
+python -m evals.run_eval --mock
+
+# 真实评测：Agent 与单轮基线对比
+python -m evals.run_eval --mode both
+
+# 只跑单条样本
+python -m evals.run_eval --case risk_jd_skill_mismatch
+```
+
+- 数据集 `evals/dataset.py`：24 条样本，覆盖技术/产品/运营/设计岗位，以及 11 类风险场景（原文含量化指标、无关经历、板块命名非标准、JD 技能不匹配、占位符、英文简历、极短简历、敏感信息、获奖板块等）与 6 条对抗样本（JD 逼量化成果、要求高并发经验、诱导角色膨胀、未命名项目、诱导技能等级升级、长 JD 配极短简历）。
+- 指标 `evals/metrics.py`：编造量化指标、必覆盖关键词、板块与经历保留、禁止内容、Markdown 符号、篇幅比例。指标与实现无关，Agent 与基线用同一把尺子。
+- 报告：明细写入 `evals/results/detail_*.json`（含完整简历文本，不入库），汇总写入 `evals/results/latest.md`；阈值不达标时退出码为 1，可直接接 CI。
+- 标注原则：必覆盖关键词必须在简历原文里真实存在，否则等于逼模型编造——JD 要求但简历没有的技能只提示、不拦截。
+
+## 流式输出
+
+`POST /api/generate/stream` 以 SSE 实时推送进度，事件类型：
+
+| 事件 | 含义 |
+|---|---|
+| `node` | 节点开始/结束（解析、规划、改写、校验、修复、收尾） |
+| `step` | 单个工具执行结果，含 token、耗时、采用策略 |
+| `verify` | 校验结论、各项指标得分、问题列表 |
+| `repair` | 进入第 N 轮修复 |
+| `degraded` | 修复用尽或链路降级 |
+| `done` | 最终结果，字段与同步接口一致 |
+
+小程序端用 `wx.request` 的 `enableChunked` 自行解析 SSE；流式不可用时自动降级到同步接口。
+
 ## 测试
 
 ```bash
-# 离线跑通状态机、校验器、渲染器与修复循环，不请求大模型
+# 离线跑通状态机、校验器、渲染器、修复循环、事件回调与评测指标
 AGENT_MOCK=true python -m unittest discover -s tests -t . -v
 ```

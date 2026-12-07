@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from app.agent import checks, tools
 from app.agent.llm import LLMError
@@ -15,6 +15,24 @@ from app.agent.state import AgentResult, AgentState, StepTrace
 from app.config import settings
 
 MAX_NODE_VISITS = 12
+
+NODE_LABELS = {
+    "analyze": "解析岗位要求与简历结构",
+    "plan": "制定改写计划",
+    "act": "生成优化后的简历",
+    "verify": "校验改写质量",
+    "repair": "修复校验问题",
+    "finalize": "生成自我介绍与改写说明",
+}
+
+
+def _emit(state: AgentState, payload: dict[str, Any]) -> None:
+    if state.emit is None:
+        return
+    try:
+        state.emit(payload)
+    except Exception:
+        pass  # 推送失败不能影响主流程
 
 
 def _log(state: AgentState, node: str, tool: str, meta, status: str = "ok", detail: str = "") -> None:
@@ -92,12 +110,20 @@ def node_verify(state: AgentState) -> str:
     state.report = report
     state.scores = dict(report.scores)
     state.log(StepTrace(node="verify", tool="deterministic_checks", status="ok", detail=detail))
+    _emit(state, {
+        "event": "verify",
+        "passed": report.passed,
+        "iteration": state.retry_count + 1,
+        "scores": state.scores,
+        "issues": [f"[{i.severity}] {i.message}" for i in report.issues[:8]],
+    })
 
     if report.passed:
         return "finalize"
     if state.retry_count >= settings.AGENT_MAX_RETRIES:
         state.degraded = True
         state.degraded_reason = "校验未通过且修复次数已用尽：" + "；".join(state.blockers()[:3])
+        _emit(state, {"event": "degraded", "reason": state.degraded_reason})
         return "finalize"
     return "repair"
 
@@ -112,6 +138,7 @@ def node_repair(state: AgentState) -> str:
     state.retry_count += 1
     _log(state, "repair", "repair_resume", meta, status="repaired",
          detail=f"第 {state.retry_count} 轮修复，针对 {len(issues)} 条问题")
+    _emit(state, {"event": "repair", "iteration": state.retry_count, "issues": issues[:8]})
     state.draft = draft
     return "verify"
 
@@ -145,13 +172,27 @@ def node_finalize(state: AgentState) -> str:
     return "END"
 
 
+def _with_events(name: str, fn: Callable[[AgentState], str]) -> Callable[[AgentState], str]:
+    """给节点包一层开始/结束事件，供流式接口推送真实进度。"""
+    def wrapper(state: AgentState) -> str:
+        _emit(state, {"event": "node", "node": name, "label": NODE_LABELS.get(name, name), "phase": "start"})
+        next_node = fn(state)
+        _emit(state, {"event": "node", "node": name, "label": NODE_LABELS.get(name, name), "phase": "end"})
+        return next_node
+
+    return wrapper
+
+
 NODES = {
-    "analyze": node_analyze,
-    "plan": node_plan,
-    "act": node_act,
-    "verify": node_verify,
-    "repair": node_repair,
-    "finalize": node_finalize,
+    name: _with_events(name, fn)
+    for name, fn in {
+        "analyze": node_analyze,
+        "plan": node_plan,
+        "act": node_act,
+        "verify": node_verify,
+        "repair": node_repair,
+        "finalize": node_finalize,
+    }.items()
 }
 
 
@@ -159,9 +200,13 @@ def run_agent(
     jd_text: str,
     resume_text: str,
     job_type: str = "其他",
+    emit: Callable[[dict[str, Any]], None] | None = None,
 ) -> AgentResult:
-    """跑完整条工作流。节点异常时按配置回退到旧的单轮调用。"""
-    state = AgentState(jd_text=jd_text, resume_text=resume_text, job_type=job_type)
+    """跑完整条工作流。节点异常时按配置回退到旧的单轮调用。
+
+    emit 不为空时，节点与步骤事件会实时回调，用于 SSE 流式输出。
+    """
+    state = AgentState(jd_text=jd_text, resume_text=resume_text, job_type=job_type, emit=emit)
 
     node = "analyze"
     visits = 0
@@ -195,6 +240,7 @@ def _legacy_fallback(state: AgentState, reason: str) -> AgentResult:
         state.jd_text, state.resume_text, state.job_type
     )
     state.log(StepTrace(node="fallback", tool="legacy_single_call", status="failed", detail=reason[:200]))
+    _emit(state, {"event": "degraded", "reason": "Agent 工作流异常，已回退单轮调用"})
     return AgentResult(
         optimized_text=optimized,
         interview_text=interview,

@@ -54,10 +54,17 @@ class AgentState:
     tokens: int = 0
     steps: list[StepTrace] = field(default_factory=list)
     scores: dict[str, float] = field(default_factory=dict)
+    # 流式输出用：节点与步骤事件通过它实时抛给调用方
+    emit: Any = None
 
     def log(self, step: StepTrace) -> None:
         self.steps.append(step)
         self.tokens += step.tokens
+        if self.emit is not None:
+            try:
+                self.emit({"event": "step", **step.to_dict()})
+            except Exception:
+                pass  # 推送失败不影响主流程
 
     def blockers(self) -> list[str]:
         if not self.report:

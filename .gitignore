@@ -27,3 +27,6 @@ Thumbs.db
 
 # WorkBuddy 本地记忆与工作区数据（不属于项目代码）
 .workbuddy/
+
+# 评测明细（含完整简历文本与逐条输出，体积大且涉及隐私，不入库；汇总见 evals/results/latest.md）
+evals/results/detail_*.json

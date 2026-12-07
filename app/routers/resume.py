@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import List
+import asyncio
 import io
 import json
 import logging
@@ -18,12 +20,15 @@ router = APIRouter(prefix="/api", tags=["resume"])
 logger = logging.getLogger(__name__)
 
 
-def _generate_content(jd_text: str, resume_text: str, job_type: str):
+def _generate_content(jd_text: str, resume_text: str, job_type: str, emit=None):
     """统一出口：默认走 Agent 工作流，可配置回退单轮调用。"""
     if settings.AGENT_MODE:
-        return run_agent(jd_text, resume_text, job_type)
+        return run_agent(jd_text, resume_text, job_type, emit=emit)
     optimized, interview, review_notes, tokens = optimize_resume(jd_text, resume_text, job_type)
     from app.agent.state import AgentResult
+
+    if emit is not None:
+        emit({"event": "node", "node": "legacy", "label": "单轮生成", "phase": "start"})
 
     return AgentResult(
         optimized_text=optimized,
@@ -39,7 +44,7 @@ def _generate_content(jd_text: str, resume_text: str, job_type: str):
 
 
 def _validate_and_check_quota(body: GenerateRequest, db: Session, user_id: int) -> None:
-    """入参校验与每日配额检查。"""
+    """入参校验与每日配额检查，同步与流式接口共用。"""
     if not body.jd_text.strip() or not body.resume_text.strip():
         raise HTTPException(status_code=400, detail="JD 和简历内容不能为空")
     if len(body.jd_text) > settings.MAX_JD_CHARS:
@@ -113,6 +118,58 @@ def generate(
         raise HTTPException(status_code=502, detail="生成失败，请稍后重试")
 
     return _persist(db, user.id, body, result)
+
+
+def _sse(payload: dict) -> str:
+    return f"event: {payload['event']}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+@router.post("/generate/stream")
+async def generate_stream(
+    body: GenerateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """流式生成：实时推送节点进度与校验结论，最后推送完整结果。
+
+    Agent 内部是同步阻塞调用，放到线程池执行，事件通过队列回到事件循环。
+    """
+    _validate_and_check_quota(body, db, user.id)
+    user_id = user.id
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def emit(payload: dict) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, payload)
+
+    def worker() -> None:
+        from app.database import SessionLocal
+
+        session = SessionLocal()
+        try:
+            result = _generate_content(body.jd_text, body.resume_text, body.job_type, emit=emit)
+            payload = _persist(session, user_id, body, result)
+            emit({"event": "done", **payload})
+        except Exception:
+            logger.exception("流式生成失败 user_id=%s", user_id)
+            emit({"event": "error", "detail": "生成失败，请稍后重试"})
+        finally:
+            session.close()
+
+    loop.run_in_executor(None, worker)
+
+    async def event_stream():
+        while True:
+            payload = await queue.get()
+            yield _sse(payload)
+            if payload["event"] in ("done", "error"):
+                break
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/agent-runs/{gen_id}")

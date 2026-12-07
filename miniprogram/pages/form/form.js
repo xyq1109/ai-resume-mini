@@ -71,50 +71,68 @@ Page({
       return;
     }
 
-    this.setData({ loading: true });
+    this.setData({ loading: true, progressText: "正在提交..." });
 
-    const steps = [
-      "正在分析岗位要求...",
-      "正在匹配你的简历经历...",
-      "正在生成优化后的段落...",
-      "正在撰写面试自我介绍...",
-    ];
-    let stepIdx = 0;
-    this.setData({ progressText: steps[0] });
-    this._timer = setInterval(() => {
-      stepIdx = Math.min(stepIdx + 1, steps.length - 1);
-      this.setData({ progressText: steps[stepIdx] });
-    }, 8000);
+    const payload = {
+      jd_text: jd,
+      resume_text: resume,
+      job_type: this.data.jobTypes[this.data.jobTypeIndex],
+    };
 
-    try {
-      const result = await api.generate({
-        jd_text: jd,
-        resume_text: resume,
-        job_type: this.data.jobTypes[this.data.jobTypeIndex],
-      });
-      clearInterval(this._timer);
-      this.setData({ loading: false });
-
-      wx.removeStorageSync(STORAGE_KEY);
-
-      getApp().globalData.lastResult = result;
-      getApp().globalData.remainingToday = result.remaining_today;
-
-      wx.navigateTo({
-        url: `/pages/result/result?id=${result.id}`,
-      });
-    } catch (e) {
-      clearInterval(this._timer);
-      this.setData({ loading: false });
-
-      if (e.statusCode === 429) {
-        wx.showModal({
-          title: "今日次数已用完",
-          content: "每天免费 3 次，明天再来吧。分享给好友可以让更多人用上～",
-          showCancel: false,
-          confirmText: "知道了",
+    // 真实进度：由后端节点事件驱动，不再用假计时器
+    const onEvent = (event) => {
+      if (event.event === "node" && event.phase === "start") {
+        this.setData({ progressText: event.label + "..." });
+      } else if (event.event === "verify") {
+        this.setData({
+          progressText: event.passed
+            ? "校验通过，正在收尾..."
+            : `发现 ${event.issues.length} 处问题，正在修复...`,
         });
+      } else if (event.event === "repair") {
+        this.setData({ progressText: `第 ${event.iteration} 轮修复...` });
+      }
+    };
+
+    let result;
+    try {
+      result = await api.generateStream(payload, { onEvent });
+    } catch (e) {
+      if (e.statusCode === 429) {
+        this.setData({ loading: false });
+        this.showQuotaModal();
+        return;
+      }
+      // 流式不可用时降级到同步接口，保证功能不中断
+      this.setData({ progressText: "正在生成，请稍候..." });
+      try {
+        result = await api.generate(payload);
+      } catch (err) {
+        this.setData({ loading: false });
+        if (err.statusCode === 429) {
+          this.showQuotaModal();
+        }
+        return;
       }
     }
+
+    this.setData({ loading: false });
+    wx.removeStorageSync(STORAGE_KEY);
+
+    getApp().globalData.lastResult = result;
+    getApp().globalData.remainingToday = result.remaining_today;
+
+    wx.navigateTo({
+      url: `/pages/result/result?id=${result.id}`,
+    });
+  },
+
+  showQuotaModal() {
+    wx.showModal({
+      title: "今日次数已用完",
+      content: "每天免费 3 次，明天再来吧。分享给好友可以让更多人用上～",
+      showCancel: false,
+      confirmText: "知道了",
+    });
   },
 });

@@ -90,7 +90,10 @@ class TestChecks(unittest.TestCase):
             ],
         )
         self.plan = RewritePlan(target_keywords=["FastAPI", "MySQL", "Redis"])
-        self.source = "张三\n项目经历\n门户系统 | 后端 | 2026.07-2026.09\n- 接口：用 FastAPI 写接口\n技能\nPython"
+        self.source = (
+            "张三\n项目经历\n门户系统 | 后端 | 2026.07-2026.09\n"
+            "- 接口：用 FastAPI 写接口\n技能\nPython、MySQL、Redis"
+        )
 
     def _draft(self, blocks):
         return OptimizedResume(name="张三", blocks=blocks)
@@ -151,6 +154,34 @@ class TestChecks(unittest.TestCase):
         self.assertIn("MySQL", missing)
         self.assertLess(coverage, 1.0)
         self.assertIn("keyword_gap", {i.code for i in report.issues})
+
+
+    def test_unreachable_keyword_is_not_blocker(self):
+        """JD 要求但简历里没有的技能，只提示，不允许逼模型编造。"""
+        plan = RewritePlan(target_keywords=["FastAPI", "Kubernetes"])
+        draft = self._draft([
+            ResumeBlock(
+                title="项目经历",
+                kind="experiences",
+                experiences=[
+                    ResumeExperience(
+                        name="门户系统",
+                        role="后端",
+                        period="2026.07-2026.09",
+                        bullets=[ResumeBullet(module="接口", detail="用 FastAPI 写接口")],
+                    )
+                ],
+            ),
+            ResumeBlock(title="技能", kind="skills", skills=["Python"]),
+        ])
+        rendered = render_resume(draft)
+        report = checks.check_draft(self.source, self.profile, plan, draft, rendered)
+
+        codes = {i.code for i in report.issues}
+        self.assertIn("keyword_unreachable", codes)
+        self.assertNotIn("keyword_gap", codes)
+        self.assertTrue(report.passed)
+        self.assertEqual(report.scores["keyword_coverage"], 1.0)
 
 
 class TestRender(unittest.TestCase):
@@ -223,6 +254,28 @@ class TestRepairLoop(unittest.TestCase):
         nodes = [s["node"] for s in result.steps]
         self.assertIn("repair", nodes)
         self.assertNotIn("45%", result.optimized_text)
+
+
+class TestStreamEvents(unittest.TestCase):
+    """流式接口依赖的事件回调必须覆盖每个节点与校验结论。"""
+
+    def test_events_emitted(self):
+        events = []
+        result = run_agent(SAMPLE_JD, SAMPLE_RESUME, "技术岗", emit=events.append)
+
+        self.assertTrue(result.optimized_text)
+        node_starts = [e["node"] for e in events if e["event"] == "node" and e["phase"] == "start"]
+        for node in ("analyze", "plan", "act", "verify", "finalize"):
+            self.assertIn(node, node_starts)
+
+        verify_events = [e for e in events if e["event"] == "verify"]
+        self.assertEqual(len(verify_events), 1)
+        self.assertTrue(verify_events[0]["passed"])
+        self.assertIn("keyword_coverage", verify_events[0]["scores"])
+
+        step_events = [e for e in events if e["event"] == "step"]
+        self.assertGreaterEqual(len(step_events), 6)
+        self.assertTrue(all("tool" in e and "status" in e for e in step_events))
 
 
 if __name__ == "__main__":

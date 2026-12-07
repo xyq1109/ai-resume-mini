@@ -19,6 +19,17 @@ from app.config import settings
 NUM_RE = re.compile(r"\d+(?:\.\d+)?%?")
 YEAR_RE = re.compile(r"^(19|20)\d{2}$")
 MARKDOWN_RE = re.compile(r"[#*`>_~]")
+ASCII_TERM_RE = re.compile(r"^[\x00-\x7F]+$")
+
+
+def _contains(text: str, term: str) -> bool:
+    """中文子串匹配，纯英文词用词边界，避免 Go 命中 Django 这类误判。"""
+    term = term.strip()
+    if not term:
+        return False
+    if ASCII_TERM_RE.match(term):
+        return re.search(rf"\b{re.escape(term)}\b", text, re.IGNORECASE) is not None
+    return term in text
 
 
 def _text_fields(resume: OptimizedResume) -> list[str]:
@@ -152,22 +163,34 @@ def check_draft(
             evidence=token,
         ))
 
-    # 5. 关键词覆盖：改写是否真的贴上了 JD
+    # 5. 关键词覆盖：只对"简历原文里本来就有的词"强制覆盖。
+    #    JD 要求但简历完全没有的技能，逼模型去覆盖等于逼它编造，因此只提示不拦截。
     keywords = list(plan.target_keywords) if plan and plan.target_keywords else []
-    coverage, missing_keywords = keyword_coverage(rendered, keywords)
+    reachable = [k for k in keywords if _contains(source_text, k)]
+    unreachable = [k for k in keywords if k not in reachable]
+    coverage, missing_keywords = keyword_coverage(rendered, reachable)
     scores["keyword_coverage"] = round(coverage, 3)
-    if keywords and coverage < settings.AGENT_KEYWORD_COVERAGE_MIN / 2:
+    if keywords:
+        scores["keyword_reachable_ratio"] = round(len(reachable) / len(keywords), 3)
+    if unreachable:
+        issues.append(Issue(
+            code="keyword_unreachable",
+            severity="warning",
+            message=f"JD 要求但简历原文未体现，无法通过改写覆盖：{'、'.join(unreachable[:6])}",
+            evidence="、".join(unreachable[:6]),
+        ))
+    if reachable and coverage < settings.AGENT_KEYWORD_COVERAGE_MIN / 2:
         issues.append(Issue(
             code="keyword_gap",
             severity="blocker",
-            message=f"JD 关键词覆盖率过低（{coverage:.0%}），缺少：{'、'.join(missing_keywords[:6])}",
+            message=f"可达成关键词覆盖率过低（{coverage:.0%}），缺少：{'、'.join(missing_keywords[:6])}",
             evidence="、".join(missing_keywords[:6]),
         ))
-    elif keywords and coverage < settings.AGENT_KEYWORD_COVERAGE_MIN:
+    elif reachable and coverage < settings.AGENT_KEYWORD_COVERAGE_MIN:
         issues.append(Issue(
             code="keyword_gap",
             severity="warning",
-            message=f"JD 关键词覆盖不足（{coverage:.0%}），缺少：{'、'.join(missing_keywords[:6])}",
+            message=f"可达成关键词覆盖不足（{coverage:.0%}），缺少：{'、'.join(missing_keywords[:6])}",
             evidence="、".join(missing_keywords[:6]),
         ))
 
