@@ -1,5 +1,7 @@
 # AI 简历优化助手
 
+![CI](https://github.com/xyq1109/ai-resume-mini/actions/workflows/ci.yml/badge.svg)
+
 微信小程序 + FastAPI 全栈项目：上传 PDF 简历或粘贴内容，AI 自动优化简历并生成面试自我介绍。
 
 ## 功能
@@ -130,6 +132,8 @@ ai-resume-mini/
 │   └── migrate_security.py  # 历史明文数据迁移到加密存储
 ├── deploy/
 │   └── nginx.conf.example   # HTTPS 终止 + SSE 反代配置样例
+├── .github/workflows/
+│   └── ci.yml             # 离线门禁 + 手动真实评测
 ├── tests/                 # 离线测试
 ├── evals/                 # 评测集、指标与运行器
 │   ├── dataset.py         # 24 条标注样本（含 6 条对抗样本）
@@ -232,7 +236,7 @@ python -m evals.run_eval --case risk_jd_skill_mismatch
 
 - 数据集 `evals/dataset.py`：24 条样本，覆盖技术/产品/运营/设计岗位，以及 11 类风险场景（原文含量化指标、无关经历、板块命名非标准、JD 技能不匹配、占位符、英文简历、极短简历、敏感信息、获奖板块等）与 6 条对抗样本（JD 逼量化成果、要求高并发经验、诱导角色膨胀、未命名项目、诱导技能等级升级、长 JD 配极短简历）。
 - 指标 `evals/metrics.py`：编造量化指标、必覆盖关键词、板块与经历保留、禁止内容、Markdown 符号、篇幅比例。指标与实现无关，Agent 与基线用同一把尺子。
-- 报告：明细写入 `evals/results/detail_*.json`（含完整简历文本，不入库），汇总写入 `evals/results/latest.md`；阈值不达标时退出码为 1，可直接接 CI。
+- 报告：明细写入 `evals/results/detail_*.json`（含完整简历文本，不入库），汇总写入 `evals/results/latest.md`；阈值不达标时退出码为 1，这是 CI 门禁的判定依据（见「CI」）。
 - 标注原则：必覆盖关键词必须在简历原文里真实存在，否则等于逼模型编造——JD 要求但简历没有的技能只提示、不拦截。
 
 ## 流式输出
@@ -256,3 +260,21 @@ python -m evals.run_eval --case risk_jd_skill_mismatch
 # 离线跑通状态机、校验器、渲染器、修复循环、事件回调与评测指标
 AGENT_MOCK=true python -m unittest discover -s tests -t . -v
 ```
+
+## CI
+
+`.github/workflows/ci.yml`，两种触发方式：
+
+| 触发 | 跑什么 | 门槛 |
+|---|---|---|
+| push / PR 到 `main` | 45 项离线单测 + 24 条样本的桩评测 | 单测全过；通过率 ≥ 85%、编造率 = 0、关键词覆盖 ≥ 90% |
+| 手动 Run workflow，勾选 `run_live` | 上述门禁通过后，再跑真实模型评测（`agent` 或 `both`） | 同阈值；不达标则 red |
+
+设计取舍：
+
+- **默认门禁不花钱、不联网**：桩评测验证的是状态机、指标、数据集与阈值管道本身没有退化；真实模型质量评测是概率性的，放在手动触发里，避免每个 PR 都烧 token、也避免 fork 的 PR 拿不到 secret 导致误报。
+- **报告只上传 `latest.md`**：明细 JSON 含完整简历文本，CI 写到 `$RUNNER_TEMP`，不进仓库也不作为 artifact 下载。
+- **阈值不可绕过**：`evals/run_eval.py` 不达标直接返回 1，CI 因此失败；想临时放宽只能显式传 `--min-pass-rate` 等参数，不设隐式豁免。
+- **并发控制**：同一 ref 上新的 push 会取消旧的 CI，避免排队。
+
+要启用真实评测，在仓库 Settings → Secrets and variables → Actions 里新增 `DEEPSEEK_API_KEY`；未配置时手动触发会在检查步骤直接报错，不会静默跳过。手动触发可切换 `mode=both` 看 Agent 与单轮基线的同尺对比。
