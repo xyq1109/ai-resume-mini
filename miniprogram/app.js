@@ -61,7 +61,9 @@ App({
       wx.request({
         url: `${this.globalData.apiBase}/auth/me`,
         method: "GET",
-        header: { Authorization: `Bearer ${this.globalData.token}` },
+        header: config.isDev
+          ? { "X-Mock-User-Id": "dev-user" }
+          : { Authorization: `Bearer ${this.globalData.token}` },
         success: (res) => {
           if (res.data && res.data.remaining_today !== undefined) {
             this.globalData.remainingToday = res.data.remaining_today;

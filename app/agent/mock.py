@@ -28,6 +28,8 @@ TECH_VOCAB = [
 
 DATE_RE = re.compile(r"(20\d{2})\s*[-./年]\s*(\d{1,2})?")
 ASCII_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}")
+STACK_RE = re.compile(r"\s*(?:技术栈|技能栈|技术|技能)\s*[:：]\s*(.*)$")
+STACK_SPLIT_RE = re.compile(r"[、,，/|＋+]")
 
 
 def _jd_keywords(jd_text: str) -> list[str]:
@@ -62,6 +64,14 @@ def _split_bullet(text: str) -> dict[str, str]:
     return {"module": "", "detail": text.strip()}
 
 
+def _extract_stack(line: str) -> list[str]:
+    """从一行里提取技术栈，支持全角/半角冒号与 +、/、顿号等分隔符。"""
+    m = STACK_RE.search(line)
+    if not m:
+        return []
+    return [s.strip() for s in STACK_SPLIT_RE.split(m.group(1)) if s.strip()]
+
+
 def _parse_experiences(lines: list[str]) -> list[dict[str, Any]]:
     experiences: list[dict[str, Any]] = []
     for line in lines:
@@ -82,7 +92,7 @@ def _parse_experiences(lines: list[str]) -> list[dict[str, Any]]:
                 "name": name or line.strip(),
                 "role": role,
                 "period": period,
-                "tech_stack": [],
+                "tech_stack": _extract_stack(line),
                 "bullets": [],
             })
             continue
@@ -95,11 +105,9 @@ def _parse_experiences(lines: list[str]) -> list[dict[str, Any]]:
 
         current = experiences[-1]
         stripped = line.lstrip("-•·* ").strip()
-        if stripped.startswith("技术栈"):
-            _, _, stack = stripped.partition("：")
-            if not stack:
-                _, _, stack = stripped.partition(":")
-            current["tech_stack"] = [s.strip() for s in re.split(r"[、,，/]", stack) if s.strip()]
+        stack = _extract_stack(stripped)
+        if stack:
+            current["tech_stack"] = stack
         else:
             current["bullets"].append(_split_bullet(stripped))
     return experiences
@@ -159,7 +167,11 @@ def _parse_resume(resume_text: str) -> dict[str, Any]:
 
 
 def _rewrite(profile: dict[str, Any], jd_keywords: list[str]) -> dict[str, Any]:
-    """在保持结构不变的前提下做最小改写，用于跑通闭环。"""
+    """在保持结构不变的前提下做最小改写，用于跑通闭环。
+
+    技术栈必须原样保留：JD 关键词即使出现在正文里，也不能塞进“技术栈”字段，
+    否则会把“Vue/Node/MySQL”改写成“Agent”这类与原文不符的内容。
+    """
     blocks = []
     for block in profile.get("blocks", []):
         new_block = {
@@ -171,14 +183,7 @@ def _rewrite(profile: dict[str, Any], jd_keywords: list[str]) -> dict[str, Any]:
             "experiences": [],
         }
         for exp in block.get("experiences", []):
-            text_blob = " ".join(
-                [exp.get("name", "")]
-                + [b.get("detail", "") for b in exp.get("bullets", [])]
-            ).lower()
             stack = list(exp.get("tech_stack", []))
-            for kw in jd_keywords:
-                if kw.lower() in text_blob and kw not in stack:
-                    stack.append(kw)
             bullets = []
             for b in exp.get("bullets", []):
                 detail = b.get("detail", "")
@@ -281,5 +286,26 @@ def stub(tool_name: str, ctx: dict[str, Any]) -> dict[str, Any]:
 
     if tool_name == "judge_draft":
         return {"passed": True, "issues": [], "scores": {}}
+
+    if tool_name == "rewrite_docx_runs":
+        from app.services.docx_rewrite import mock_rewrite_runs
+
+        name = "我"
+        jd_lines = [l.strip() for l in jd_text.splitlines() if l.strip()]
+        role = jd_lines[0][:30] if jd_lines else f"{job_type}岗位"
+        return {
+            "items": mock_rewrite_runs(ctx.get("runs", [])),
+            "interview": (
+                f"面试官您好，我是{name}，本次应聘的是{role}。"
+                f"我有扎实的专业基础，也做过多个真实项目，"
+                f"习惯把事情做闭环，遇到问题会主动定位并验证。"
+                f"希望能在贵司的{role}岗位上继续深入。"
+            ),
+            "review_notes": [
+                "在不改变事实的前提下强化了动词表达",
+                "保留了原有板块、时间与数字，避免编造",
+                "结合岗位 JD 调整了措辞重点",
+            ],
+        }
 
     raise ValueError(f"未知的工具：{tool_name}")

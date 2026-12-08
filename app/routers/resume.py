@@ -1,24 +1,69 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 from typing import List
 import asyncio
+import base64
 import io
 import json
 import logging
+import re
 import pdfplumber
 from app.database import get_db
 from app.models import AgentRun, Generation, User
-from app.schemas import GenerateRequest, GenerationOut
+from app.schemas import GenerateRequest, GenerationOut, PdfExportRequest
 from app.agent.graph import run_agent
 from app.services.llm import optimize_resume
 from app.services.limiter import QuotaExceeded, remaining_today, release_quota, reserve_quota
+from app.services.pdf_export import build_resume_pdf
+from app.services.docx_to_pdf import DocxPdfError, convert_docx_to_pdf
+from app.services.docx_rewrite import (
+    DOCX_MIME,
+    extract_docx_text,
+    rewrite_docx,
+)
 from app.services.retention import delete_user_account, export_user_data, purge_expired
 from app.routers.auth import get_current_user
 from app.config import settings
 
 router = APIRouter(prefix="/api", tags=["resume"])
 logger = logging.getLogger(__name__)
+
+# PDF 抽取经常把一句话拆成多行，这里保守地把“续行”接回去，
+# 板块标题、日期行、要点行、技术栈行仍保留为独立行。
+_SECTION_TITLES = {
+    "基本信息", "个人简介", "个人优势", "自我评价", "求职意向", "教育经历", "专业技能",
+    "技能", "技能清单", "技术栈", "项目经历", "项目经验", "实习经历", "工作经历",
+    "校园经历", "获奖情况", "获奖经历", "证书", "语言能力", "个人技能", "开源经历",
+    "竞赛经历", "论文", "专利", "兴趣爱好",
+}
+_DATE_INLINE_RE = re.compile(r"(19|20)\d{2}")
+_NEW_LINE_RE = re.compile(
+    r"^(?:[-•·*]|\d+[.、)]|技术栈|技能栈|技术|技能|教育|项目|实习|工作"
+    r"|工作内容|工作职责|岗位职责|工作描述|项目描述|项目职责|主要工作)"
+)
+
+
+def _normalize_pdf_text(text: str) -> str:
+    lines = [l.strip() for l in text.replace("\r\n", "\n").split("\n") if l.strip()]
+    result: list[str] = []
+    for line in lines:
+        starts_new = (
+            line.rstrip("：:") in _SECTION_TITLES
+            or bool(_NEW_LINE_RE.match(line))
+            or "|" in line
+            or bool(_DATE_INLINE_RE.search(line[:24]))
+        )
+        if (
+            result
+            and not starts_new
+            and not result[-1].endswith(("。", "；", ";", "！", "？", "?", ":", "：", "、", ",", "，"))
+            and len(result[-1]) > 8
+        ):
+            result[-1] += line
+        else:
+            result.append(line)
+    return "\n".join(result)
 
 
 def _generate_content(jd_text: str, resume_text: str, job_type: str, emit=None):
@@ -284,7 +329,7 @@ async def parse_pdf(
                 t = page.extract_text()
                 if t:
                     text_parts.append(t)
-        text = "\n".join(text_parts).strip()
+        text = _normalize_pdf_text("\n".join(text_parts).strip())
     except HTTPException:
         raise
     except Exception:
@@ -295,3 +340,147 @@ async def parse_pdf(
         raise HTTPException(status_code=400, detail="未能从 PDF 中提取到文字（可能是图片版 PDF）")
 
     return {"text": text}
+
+
+@router.post("/parse-docx")
+async def parse_docx(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+):
+    """提取 Word 简历的纯文字，供用户在改写前核对内容。不消耗生成额度。"""
+    if not file.filename.lower().endswith(".docx"):
+        raise HTTPException(status_code=400, detail="请上传 .docx 格式的 Word 文件（旧版 .doc 不支持）")
+
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="文件不能超过 10MB")
+    if not content.startswith(b"PK"):
+        raise HTTPException(status_code=400, detail="文件不是有效的 .docx（可能是旧版 .doc 或已损坏）")
+
+    try:
+        text = extract_docx_text(content)
+    except Exception:
+        logger.exception("docx 解析失败")
+        raise HTTPException(status_code=500, detail="Word 解析失败，请确认文件未损坏")
+
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="未能从 Word 中提取到文字（可能是图片版简历）")
+    return {"text": text}
+
+
+@router.post("/rewrite-docx")
+async def rewrite_docx_endpoint(
+    file: UploadFile = File(...),
+    jd_text: str = Form(...),
+    job_type: str = Form("其他"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """保格式改写：只替换 Word 里的文字，样式、表格、分栏完全不动。"""
+    if not file.filename.lower().endswith(".docx"):
+        raise HTTPException(status_code=400, detail="请上传 .docx 格式的 Word 文件")
+    if not jd_text.strip():
+        raise HTTPException(status_code=400, detail="JD 内容不能为空")
+    if len(jd_text) > settings.MAX_JD_CHARS:
+        raise HTTPException(status_code=400, detail=f"JD 内容过长（上限 {settings.MAX_JD_CHARS} 字）")
+
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="文件不能超过 10MB")
+    if not content.startswith(b"PK"):
+        raise HTTPException(status_code=400, detail="文件不是有效的 .docx")
+
+    try:
+        original_text = extract_docx_text(content)
+    except Exception:
+        logger.exception("docx 解析失败 user_id=%s", user.id)
+        raise HTTPException(status_code=400, detail="Word 解析失败，请确认文件未损坏")
+    if not original_text.strip():
+        raise HTTPException(status_code=400, detail="未能从 Word 中提取到文字（可能是图片版简历）")
+    if len(original_text) > settings.MAX_RESUME_CHARS:
+        raise HTTPException(status_code=400, detail=f"简历内容过长（上限 {settings.MAX_RESUME_CHARS} 字）")
+
+    _reserve_or_429(db, user.id)
+    try:
+        new_bytes, meta = rewrite_docx(content, jd_text, job_type)
+        optimized_text = extract_docx_text(new_bytes)
+    except ValueError as e:
+        release_quota(db, user.id)
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        release_quota(db, user.id)
+        logger.exception("docx 保格式改写失败 user_id=%s", user.id)
+        raise HTTPException(status_code=502, detail="改写失败，请稍后重试")
+
+    # 落库：沿用生成记录的字段，便于历史与隐私导出覆盖这条链路
+    record = Generation(
+        user_id=user.id,
+        jd_text=jd_text,
+        resume_text=original_text,
+        optimized_text=optimized_text,
+        interview_text=meta.get("interview", ""),
+        tokens_used=meta.get("tokens", 0),
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+    notes = meta.get("review_notes", [])
+    return {
+        "id": record.id,
+        "docx_base64": base64.b64encode(new_bytes).decode("ascii"),
+        "optimized_text": optimized_text,
+        "interview_text": meta.get("interview", ""),
+        "review_notes": notes if isinstance(notes, list) else [],
+        "remaining_today": remaining_today(db, user.id),
+        "runs": meta.get("runs", 0),
+        "changed": meta.get("changed", 0),
+    }
+
+
+@router.post("/export-pdf")
+def export_pdf(
+    payload: PdfExportRequest,
+    user: User = Depends(get_current_user),
+):
+    """把优化后的简历文本导出为 A4 PDF。"""
+    try:
+        content = build_resume_pdf(payload.text)
+    except Exception:
+        logger.exception("生成 PDF 失败 user_id=%s", user.id)
+        raise HTTPException(status_code=500, detail="PDF 生成失败，请稍后重试")
+
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="resume.pdf"'},
+    )
+
+
+@router.post("/export-docx-pdf")
+async def export_docx_pdf(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+):
+    """把改写后的 Word 转成 PDF，保留原有字体、颜色、表格与分栏。
+
+    与 /api/export-pdf 的区别：那条链路只拿到纯文本，必然重新排版；
+    这里拿到的是带样式的 docx，由 LibreOffice / Word 排版引擎渲染。
+    """
+    if not file.filename.lower().endswith(".docx"):
+        raise HTTPException(status_code=400, detail="请上传 .docx 格式的文件")
+
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="文件不能超过 10MB")
+
+    try:
+        pdf_bytes = convert_docx_to_pdf(content)
+    except DocxPdfError as e:
+        logger.warning("保格式 PDF 导出不可用 user_id=%s: %s", user.id, e)
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception:
+        logger.exception("保格式 PDF 导出失败 user_id=%s", user.id)
+        raise HTTPException(status_code=500, detail="PDF 导出失败，请稍后重试")
+
+    return {"pdf_base64": base64.b64encode(pdf_bytes).decode("ascii")}

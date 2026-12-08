@@ -113,6 +113,90 @@ def check_draft(
                 ))
     scores["experience_retention"] = 1.0 if total_exp == 0 else kept_exp / total_exp
 
+    # 2.5 技术栈保留：原文技术栈是事实，不能被 JD 关键词替换成别的东西
+    total_stack, kept_stack = 0, 0
+    for block in profile.blocks:
+        target = draft_blocks.get(block.title.strip())
+        target_exps = {e.name.strip(): e for e in (target.experiences if target else [])}
+        for exp in block.experiences:
+            source_stack = {s.strip().lower() for s in exp.tech_stack if s.strip()}
+            if not source_stack:
+                continue
+            total_stack += len(source_stack)
+            draft_exp = target_exps.get(exp.name.strip())
+            if not draft_exp:
+                continue
+            draft_stack = {s.strip().lower() for s in draft_exp.tech_stack if s.strip()}
+            hit = len(source_stack & draft_stack)
+            kept_stack += hit
+            if hit / len(source_stack) < 0.6:
+                lost = sorted(source_stack - draft_stack)[:6]
+                issues.append(Issue(
+                    code="tech_stack_lost",
+                    severity="blocker",
+                    message=f"经历「{exp.name}」的原文技术栈丢失或被改写：{'、'.join(lost)}",
+                    evidence="、".join(lost),
+                ))
+    scores["tech_stack_retention"] = (
+        1.0 if total_stack == 0 else round(kept_stack / total_stack, 3)
+    )
+
+    # 2.6 要点数量与时间范围保留。
+    # 实测里模型最容易做两件"看起来更简洁"但事实上有损的事：
+    # 把几条 bullet 合并成一条，以及把"2025.07 - 2026.07"缩成"2026.07"。
+    # 这两类都不能靠篇幅比例兜住，必须逐条对齐。
+    total_bullets, kept_bullets = 0, 0
+    total_periods, kept_periods = 0, 0
+
+    def norm_period(value: str) -> str:
+        return re.sub(r"\s+", "", value or "")
+
+    for block in profile.blocks:
+        target = draft_blocks.get(block.title.strip())
+        target_exps = {e.name.strip(): e for e in (target.experiences if target else [])}
+        for exp in block.experiences:
+            draft_exp = target_exps.get(exp.name.strip())
+
+            source_count = len(exp.bullets)
+            if source_count:
+                total_bullets += source_count
+                draft_count = len(draft_exp.bullets) if draft_exp else 0
+                kept_bullets += min(source_count, draft_count)
+                if draft_count < source_count:
+                    issues.append(Issue(
+                        code="bullet_loss",
+                        severity="blocker",
+                        message=(
+                            f"经历「{exp.name}」原文有 {source_count} 条要点，"
+                            f"成稿只剩 {draft_count} 条，疑似删减内容"
+                        ),
+                        evidence=exp.name,
+                    ))
+
+            source_period = norm_period(exp.period)
+            if source_period:
+                total_periods += 1
+                draft_period = norm_period(draft_exp.period) if draft_exp else ""
+                if draft_period == source_period:
+                    kept_periods += 1
+                else:
+                    issues.append(Issue(
+                        code="period_lost",
+                        severity="blocker",
+                        message=(
+                            f"经历「{exp.name}」的时间范围被改动："
+                            f"原文「{exp.period.strip()}」，成稿「{(draft_exp.period if draft_exp else '').strip()}」"
+                        ),
+                        evidence=exp.period.strip(),
+                    ))
+
+    scores["bullet_retention"] = (
+        1.0 if total_bullets == 0 else round(kept_bullets / total_bullets, 3)
+    )
+    scores["period_retention"] = (
+        1.0 if total_periods == 0 else round(kept_periods / total_periods, 3)
+    )
+
     # 3. 空内容：不允许出现空板块或空要点
     for block in draft.blocks:
         has_content = bool(

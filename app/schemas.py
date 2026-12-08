@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 
 
@@ -24,3 +24,7 @@ class LoginResponse(BaseModel):
     token: str          # JWT，含签名与有效期
     remaining_today: int
     expires_in: int = 0  # token 剩余有效秒数
+
+
+class PdfExportRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=50000)

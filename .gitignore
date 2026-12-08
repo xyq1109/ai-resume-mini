@@ -31,3 +31,6 @@ Thumbs.db
 
 # 评测明细（含完整简历文本与逐条输出，体积大且涉及隐私，不入库；汇总见 evals/results/latest.md）
 evals/results/detail_*.json
+
+# 本地预览与生成样例（非运行依赖，不入库）
+generated-images/

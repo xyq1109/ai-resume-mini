@@ -142,3 +142,20 @@ class JudgeReport(BaseModel):
     passed: bool = Field(description="是否存在 blocker 级问题")
     issues: list[JudgeIssue] = Field(default_factory=list)
     scores: dict[str, float] = Field(default_factory=dict, description="各项指标得分，0-1")
+
+
+# ---------- docx 保格式改写 ----------
+
+class DocxRewriteItem(BaseModel):
+    """一个 run 的原位改写结果。id 必须与输入编号严格一致。"""
+
+    id: int = Field(description="输入片段的编号，必须原样返回")
+    text: str = Field(description="改写后的文字，纯文本，不含 Markdown 符号")
+
+
+class DocxRewriteBatch(BaseModel):
+    """整篇文档所有片段的改写结果；不允许增删改片段。"""
+
+    items: list[DocxRewriteItem] = Field(description="每一项对应输入的一个 run，数量与编号必须完全一致")
+    interview: str = Field(default="", description="60 秒面试自我介绍，纯文本一段话")
+    review_notes: list[str] = Field(default_factory=list, description="2-3 条改写说明，每条一句话")

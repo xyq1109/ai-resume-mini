@@ -64,6 +64,21 @@ class TestAgentPipeline(unittest.TestCase):
         # 交付纯文本
         self.assertNotIn("#", result.optimized_text)
 
+    def test_mock_keeps_original_tech_stack(self):
+        """JD 里的 Agent 不能把原文技术栈替换掉。"""
+        jd = "招聘 Agent 开发工程师，要求熟悉 Agent、Python、平台开发"
+        resume = """张三
+项目经历
+门户系统 | 2025.02
+技术栈：Vue.js+Node.js+MySQL
+- 模块：负责前端与接口开发
+"""
+        result = run_agent(jd, resume, "技术岗")
+
+        for item in ("Vue.js", "Node.js", "MySQL"):
+            self.assertIn(item, result.optimized_text)
+        self.assertNotIn("技术栈：Agent", result.optimized_text)
+
     def test_scores_present(self):
         result = run_agent(SAMPLE_JD, SAMPLE_RESUME, "技术岗")
         for key in ("section_retention", "experience_retention", "keyword_coverage"):
@@ -131,6 +146,82 @@ class TestChecks(unittest.TestCase):
         codes = {i.code for i in report.issues}
         self.assertIn("section_lost", codes)
         self.assertIn("experience_lost", codes)
+        self.assertFalse(report.passed)
+
+    def test_bullet_loss_is_blocker(self):
+        """多条要点被合并成一条必须拦截，不能靠篇幅比例蒙混过关。"""
+        profile = ResumeProfile(blocks=[
+            ResumeBlock(
+                title="实习经历",
+                kind="experiences",
+                experiences=[ResumeExperience(
+                    name="双擎创智",
+                    role="实习生",
+                    period="2025.02-2025.08",
+                    bullets=[
+                        ResumeBullet(module="运维", detail="负责 Linux 服务器部署运维与 Nginx 配置"),
+                        ResumeBullet(module="监控", detail="负责日志监控与进程守护，保障服务稳定"),
+                    ],
+                )],
+            ),
+        ])
+        source = (
+            "实习经历\n双擎创智 | 实习生 | 2025.02-2025.08\n"
+            "- 运维：负责 Linux 服务器部署运维与 Nginx 配置\n"
+            "- 监控：负责日志监控与进程守护，保障服务稳定"
+        )
+        draft = self._draft([
+            ResumeBlock(
+                title="实习经历",
+                kind="experiences",
+                experiences=[ResumeExperience(
+                    name="双擎创智",
+                    role="实习生",
+                    period="2025.02-2025.08",
+                    bullets=[ResumeBullet(module="运维", detail="负责 Linux 服务器部署运维与 Nginx 配置，并负责日志监控与进程守护，保障服务稳定")],
+                )],
+            ),
+        ])
+        report = checks.check_draft(
+            source, profile, RewritePlan(), draft, render_resume(draft)
+        )
+        self.assertIn("bullet_loss", {i.code for i in report.issues})
+        self.assertFalse(report.passed)
+
+    def test_period_lost_is_blocker(self):
+        """起止时间被缩成结束时间必须拦截。"""
+        profile = ResumeProfile(blocks=[
+            ResumeBlock(
+                title="项目经历",
+                kind="experiences",
+                experiences=[ResumeExperience(
+                    name="智谱灵犀",
+                    role="项目负责人",
+                    period="2025.07-2026.07",
+                    bullets=[ResumeBullet(module="架构", detail="负责智能体中枢平台的架构设计与落地")],
+                )],
+            ),
+        ])
+        source = (
+            "项目经历\n智谱灵犀 | 项目负责人 | 2025.07-2026.07\n"
+            "- 架构：负责智能体中枢平台的架构设计与落地"
+        )
+        draft = self._draft([
+            ResumeBlock(
+                title="项目经历",
+                kind="experiences",
+                experiences=[ResumeExperience(
+                    name="智谱灵犀",
+                    role="项目负责人",
+                    period="2026.07",
+                    bullets=[ResumeBullet(module="架构", detail="负责智能体中枢平台的架构设计与落地")],
+                )],
+            ),
+        ])
+        report = checks.check_draft(
+            source, profile, RewritePlan(), draft, render_resume(draft)
+        )
+        self.assertIn("period_lost", {i.code for i in report.issues})
         self.assertFalse(report.passed)
 
     def test_keyword_gap(self):
@@ -275,7 +366,10 @@ class TestRepairLoop(unittest.TestCase):
                                 role="后端开发",
                                 period="2026.07-2026.09",
                                 tech_stack=["FastAPI", "SQLAlchemy"],
-                                bullets=[ResumeBullet(module="后端模块", detail=detail)],
+                                bullets=[
+                                    ResumeBullet(module="后端模块", detail=detail),
+                                    ResumeBullet(module="部署运维", detail="使用宝塔面板与 Linux 完成环境配置与服务上线"),
+                                ],
                             )
                         ],
                     ),

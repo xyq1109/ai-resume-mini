@@ -22,17 +22,29 @@
   <view class="card">
     <view class="row-between">
       <view class="label">你的简历原文</view>
-      <view class="upload-link" bindtap="choosePdf">上传 PDF 简历</view>
+      <view class="upload-links">
+        <text class="upload-link" bindtap="choosePdf">上传 PDF</text>
+        <text class="upload-link" bindtap="chooseDocx">上传 Word</text>
+      </view>
     </view>
     <textarea
       class="textarea"
-      placeholder="粘贴简历内容，或点击右上角上传 PDF 自动识别"
+      placeholder="粘贴简历内容，或上传 PDF / Word 自动识别"
       value="{{resume}}"
       bindinput="onResumeInput"
       maxlength="-1"
       auto-height
       disabled="{{loading}}"
     />
+    <view class="format-tip warn" wx:if="{{sourceType === 'pdf'}}">
+      PDF 只能提取文字，导出时会按新排版生成，原版式无法保留；要完全保留样式请上传 Word
+    </view>
+    <view class="format-tip" wx:elif="{{docxPath}}">
+      ✓ 已识别 Word 原件，生成时将保留原有排版，只优化文字
+    </view>
+    <view class="format-tip" wx:else>
+      上传 Word 可保留你原来的字体、颜色和排版，只改文字内容
+    </view>
   </view>
 
   <view class="consent">

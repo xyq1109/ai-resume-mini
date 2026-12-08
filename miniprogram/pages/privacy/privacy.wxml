@@ -20,7 +20,7 @@
 
     <view class="section">
       <view class="h">会发给谁</view>
-      <view class="p">简历与 JD 内容会发送给你自己的大模型服务商（DeepSeek）以完成生成。除此之外不发送给任何第三方。</view>
+      <view class="p">简历与 JD 内容会发送给 AI 模型服务商，仅用于完成本次简历生成。除此之外不发送给任何第三方。</view>
     </view>
 
     <view class="section">

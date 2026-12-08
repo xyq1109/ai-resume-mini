@@ -2,12 +2,13 @@
 
 ![CI](https://github.com/xyq1109/ai-resume-mini/actions/workflows/ci.yml/badge.svg)
 
-微信小程序 + FastAPI 全栈项目：上传 PDF 简历或粘贴内容，AI 自动优化简历并生成面试自我介绍。
+微信小程序 + FastAPI 全栈项目：上传 PDF / Word 简历或粘贴内容，AI 自动优化简历并生成面试自我介绍。
 
 ## 功能
 
 - 粘贴岗位 JD + 简历原文，一键生成优化后的简历内容
-- 上传 PDF 自动识别提取文字
+- 上传 PDF 自动识别提取文字，优化后可导出为重新排版的 PDF（原 PDF 版式无法保留）
+- **上传 Word 可保留原排版**：只改文字，字体、字号、颜色、加粗、表格、分栏、页眉页脚一律不动；改完可直接打开改写后的 Word，也可一键导出为同样保留原样式的 PDF
 - 自动生成 60 秒面试自我介绍
 - 改写说明：告诉你 AI 改了哪几处、为什么改
 - 岗位类型选择（技术/产品/运营/设计），针对性优化
@@ -43,7 +44,7 @@ analyze → plan → act → verify →（repair → verify）* → finalize
 设计要点：
 
 - **结构化输出**：所有工具通过 function calling 强制产出 JSON Schema 规定的数据结构，不再靠字符串标记切分；结构校验失败会把 Pydantic 错误回灌给模型自修一次。
-- **确定性校验兜底**：板块保留率、经历保留率、编造数字、JD 关键词覆盖率、篇幅比例、Markdown 符号都由 `app/agent/checks.py` 机器判定，模型无法自证清白。
+- **确定性校验兜底**：板块保留率、经历保留率、要点数量、完整时间范围、原文技术栈、编造数字、JD 关键词覆盖率、篇幅比例、Markdown 符号都由 `app/agent/checks.py` 机器判定，模型无法自证清白。
 - **有界修复循环**：校验不通过才进入 repair，最多 `AGENT_MAX_RETRIES` 轮；用尽后标记 `degraded` 交付，不会无限循环。
 - **全链路可观测**：每个节点的工具、策略、token（输入/输出拆分）、耗时、校验结论写入 `agent_runs` 表，可通过 `/api/agent-runs/{id}` 查询。
 - **降级路径**：策略按 forced_tool → required → auto → json_object 逐级降级；整条链路异常时回退到单轮调用（`AGENT_FALLBACK_LEGACY`）。
@@ -87,7 +88,7 @@ Agent 工作流的质量来自多轮调用，代价是 token 与耗时。治理�
 
 **大模型**：DeepSeek Chat API（OpenAI 兼容协议），function calling 强制结构化输出
 
-**PDF 解析**：pdfplumber
+**PDF 解析**：pdfplumber；**纯文本 PDF 导出**：reportlab（内置中文字体，无需额外字体文件）；**Word 保格式改写**：python-docx；**保留样式 PDF 导出**：LibreOffice / Word 排版引擎
 
 ## 项目结构
 
@@ -111,12 +112,15 @@ ai-resume-mini/
 │   │   └── mock.py        # 离线桩函数
 │   ├── routers/
 │   │   ├── auth.py        # 登录、当前用户、隐私授权留痕
-│   │   └── resume.py      # 生成 + 历史 + PDF 解析 + Agent 轨迹 + 数据导出/注销
+│   │   └── resume.py      # 生成 + 历史 + PDF 解析/导出 + Agent 轨迹 + 数据导出/注销
 │   └── services/
 │       ├── llm.py         # 单轮调用（降级路径）
 │       ├── limiter.py     # 每日免费次数限流（按天原子预留，失败退还）
 │       ├── security.py    # JWT、openid 哈希、PII 字段加密、启动校验
-│       └── retention.py   # 保留期周期清理、数据导出、账号注销
+│       ├── retention.py   # 保留期周期清理、数据导出、账号注销
+│       ├── docx_rewrite.py # Word 保格式改写（只改 run.text）
+│       ├── docx_to_pdf.py  # 改写后 Word → 保留样式的 PDF
+│       └── pdf_export.py   # 纯文本 → 重新排版的 PDF
 ├── miniprogram/           # 微信小程序前端
 │   ├── app.js / app.json / app.wxss
 │   ├── config.js          # 按环境解析接口地址（非开发环境强制 HTTPS）
@@ -177,6 +181,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-al
 ```
 
 - nginx 配置见 `deploy/nginx.conf.example`（HTTPS 终止 + SSE 关闭缓冲）
+- 如需「导出 PDF（保留原排版）」，在宝塔/CentOS 上安装 LibreOffice：`yum install -y libreoffice`（Ubuntu/Debian 用 `apt install -y libreoffice`），安装后无需改代码，`soffice` 会被自动发现；不装则只影响该按钮，纯文本导出与 Word 改写仍可用
 - 小程序后台需配置 request 合法域名与 uploadFile 合法域名，且域名必须已备案
 - `miniprogram/config.js` 里的 `PROD_API_BASE` 换成你的 https 域名
 - **生产模式（`DEV_MODE=false`）下密钥或配置缺失会直接拒绝启动**，不会带着明文凭证或明文 PII 上线
@@ -187,7 +192,27 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-al
 - **ORM 解耦**：SQLite 零配置，上线改一行连接串即可切换 PostgreSQL
 - **成本控制**：按用户每日生成次数限流（按天原子预留，失败退还）+ 输入长度上限 + token 预算
 - **Prompt 工程**：保留原简历结构，针对岗位类型优化，不编造经历；硬约束由校验器机器判定
-- **PDF 解析**：pdfplumber 提取文字，用户不用手动复制
+- **PDF 解析与导出**：pdfplumber 提取文字；纯文本结果用 reportlab 导出，Word 来源则用排版引擎转换成保留样式的 PDF
+- **Word 保格式改写**：见下方专节
+
+## Word 保格式改写
+
+PDF 是"绘制指令集"——文字的字体、字号、坐标、颜色都烘焙在文件里，没有段落和样式的概念。要改 PDF 的文字，只能先盖掉再重画，一旦新文字变长就会溢出、换行错位。所以**上传 PDF 简历**走的是"提取文字 → 优化 → 用 reportlab 重新生成一份 PDF"，格式无法保留。
+
+**上传 Word 简历**则不同：结果页提供「导出 PDF（保留原排版）」，它把改写后的 `.docx` 交给 LibreOffice / Word 排版引擎转换，字体、颜色、表格、分栏都跟着原文件走，不再是纯文本重排。服务端需要安装 LibreOffice（Linux / 宝塔）或 Microsoft Word（Windows）；两者都没有时接口明确报错，不会偷偷退回纯文本 PDF。
+
+Word（`.docx`）不一样：它是结构化文档，文字存在 `<w:t>` 里，字体、字号、颜色、加粗存在旁边的 `<w:rPr>` 里。本项目只给 `run.text` 赋值，`python-docx` 替换文字时不会碰 `<w:rPr>`，所以样式节点逐字节不变。测试里对比改写前后的所有 run 样式 XML，断言完全一致。
+
+实现要点：
+
+- **按 run 改写，不重建文档**：段落样式、表格结构、分栏、页眉页脚、图片全部原样保留。
+- **带段落上下文的批量调用**：一次请求改写所有片段，每段带上所在段落原文，避免把句子切碎后改出病句。
+- **确定性校验兜底**：数字必须原样保留、不许出现 Markdown 符号或换行、长度偏离原文超过 ±30% 直接放弃这条改写。宁可不改，也不能编造指标或撑破排版。
+- **文件只在内存里处理**：上传的 Word 不落盘，不进数据库；库里只存提取出的文本和生成结果。
+
+边界要说清楚：**样式不变，但版式可能重排**。字体、字号、颜色、加粗、对齐、表格结构都是原样，只要改写后的文字变长，Word 自己就会重新换行、可能翻到下一页——这是排版引擎的行为，不是样式被改。prompt 里约束了 ±25% 的长度，校验器进一步收紧到 ±30%，把这种情况降到最低。如果用户要求连换行位置都一模一样，那就只能做等长替换，改写空间很小，实际意义不大。
+
+另外，旧版 `.doc` 不支持（它不是 zip 结构），只支持 `.docx`；图片版简历没有可改写的文字，会被拒绝。
 
 ## 安全与隐私
 
@@ -218,6 +243,10 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-al
 | GET  | /api/privacy/export | 导出当前用户全部数据 |
 | DELETE | /api/privacy/account | 注销账号并删除全部数据 |
 | POST | /api/parse-pdf | 上传 PDF，返回提取的文字 |
+| POST | /api/parse-docx | 上传 Word，返回提取的文字（不消耗额度） |
+| POST | /api/rewrite-docx | 上传 Word 原件 + JD，返回保格式改写后的 Word（base64）及自我介绍 |
+| POST | /api/export-pdf | 把优化后的简历**纯文本**导出为重新排版的 PDF |
+| POST | /api/export-docx-pdf | 上传改写后的 Word，转换成**保留原样式**的 PDF |
 
 ## 评测
 
@@ -267,7 +296,7 @@ AGENT_MOCK=true python -m unittest discover -s tests -t . -v
 
 | 触发 | 跑什么 | 门槛 |
 |---|---|---|
-| push / PR 到 `main` | 54 项离线单测 + 24 条样本的桩评测 | 单测全过；通过率 ≥ 85%、编造率 = 0、关键词覆盖 ≥ 90% |
+| push / PR 到 `main` | 72 项离线单测 + 24 条样本的桩评测 | 单测全过；通过率 ≥ 85%、编造率 = 0、关键词覆盖 ≥ 90% |
 | 手动 Run workflow，勾选 `run_live` | 上述门禁通过后，再跑真实模型评测（`agent` 或 `both`） | 同阈值；不达标则 red |
 
 设计取舍：

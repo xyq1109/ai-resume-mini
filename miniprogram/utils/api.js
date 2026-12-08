@@ -1,14 +1,16 @@
 const app = getApp();
+const config = require("../config");
 
 /**
  * 统一请求头：开发模式带 mock 用户，正式环境带 JWT。
- * 不再把任何身份信息以明文形式交给客户端自行填写。
+ * 开发模式下后端完全关闭 JWT 通道，必须始终带 X-Mock-User-Id，
+ * 否则登录拿到 token 后改用 Authorization 会被 401。
  */
 function authHeaders(extra = {}) {
-  if (app.globalData.token) {
-    return { Authorization: `Bearer ${app.globalData.token}`, ...extra };
+  if (config.isDev) {
+    return { "X-Mock-User-Id": app.globalData.mockUserId || "dev-user", ...extra };
   }
-  return { "X-Mock-User-Id": app.globalData.mockUserId || "dev-user", ...extra };
+  return { Authorization: `Bearer ${app.globalData.token}`, ...extra };
 }
 
 /** 401 时清掉失效 token 并重新登录一次；仍失败则交给调用方处理。 */
@@ -97,6 +99,126 @@ function uploadPdf(filePath) {
             wx.showToast({ title: "上传失败，请检查后端", icon: "none" });
             reject(err);
           },
+        });
+      })
+  );
+}
+
+function uploadDocx(filePath) {
+  return withReauth(
+    () =>
+      new Promise((resolve, reject) => {
+        wx.uploadFile({
+          url: app.globalData.apiBase + "/api/parse-docx",
+          filePath,
+          name: "file",
+          header: authHeaders(),
+          success(res) {
+            try {
+              const data = JSON.parse(res.data);
+              if (res.statusCode >= 200 && res.statusCode < 300) {
+                resolve(data);
+              } else {
+                if (res.statusCode !== 401) {
+                  wx.showToast({ title: data.detail || "解析失败", icon: "none" });
+                }
+                reject({ statusCode: res.statusCode, detail: data.detail });
+              }
+            } catch (e) {
+              wx.showToast({ title: "解析返回格式错误", icon: "none" });
+              reject(e);
+            }
+          },
+          fail(err) {
+            wx.showToast({ title: "上传失败，请检查后端", icon: "none" });
+            reject(err);
+          },
+        });
+      })
+  );
+}
+
+/** 保格式改写：上传原始 Word，返回改写后的 Word（base64）与配套文案 */
+function rewriteDocx(filePath, jdText, jobType) {
+  return withReauth(
+    () =>
+      new Promise((resolve, reject) => {
+        wx.uploadFile({
+          url: app.globalData.apiBase + "/api/rewrite-docx",
+          filePath,
+          name: "file",
+          formData: { jd_text: jdText, job_type: jobType || "其他" },
+          header: authHeaders(),
+          success(res) {
+            try {
+              const data = JSON.parse(res.data);
+              if (res.statusCode >= 200 && res.statusCode < 300) {
+                resolve(data);
+              } else {
+                if (res.statusCode !== 401 && res.statusCode !== 429) {
+                  wx.showToast({ title: data.detail || "改写失败", icon: "none" });
+                }
+                reject({ statusCode: res.statusCode, detail: data.detail });
+              }
+            } catch (e) {
+              reject(e);
+            }
+          },
+          fail: reject,
+        });
+      })
+  );
+}
+
+function exportPdf(text) {
+  return withReauth(
+    () =>
+      new Promise((resolve, reject) => {
+        wx.request({
+          url: app.globalData.apiBase + "/api/export-pdf",
+          method: "POST",
+          data: { text },
+          header: authHeaders({ "Content-Type": "application/json" }),
+          responseType: "arraybuffer",
+          success(res) {
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              resolve(res.data);
+            } else {
+              reject({ statusCode: res.statusCode, detail: "PDF 导出失败" });
+            }
+          },
+          fail: reject,
+        });
+      })
+  );
+}
+
+/** 把改写后的 Word 转成保留原排版的 PDF，返回 base64。 */
+function exportDocxPdf(filePath) {
+  return withReauth(
+    () =>
+      new Promise((resolve, reject) => {
+        wx.uploadFile({
+          url: app.globalData.apiBase + "/api/export-docx-pdf",
+          filePath,
+          name: "file",
+          header: authHeaders(),
+          success(res) {
+            try {
+              const data = JSON.parse(res.data);
+              if (res.statusCode >= 200 && res.statusCode < 300) {
+                resolve(data.pdf_base64);
+              } else {
+                reject({
+                  statusCode: res.statusCode,
+                  detail: data.detail || "PDF 导出失败",
+                });
+              }
+            } catch (e) {
+              reject(e);
+            }
+          },
+          fail: reject,
         });
       })
   );
@@ -212,6 +334,10 @@ module.exports = {
   history: () => request("/api/history"),
   deleteHistory: (id) => request("/api/history/" + id, { method: "DELETE" }),
   uploadPdf,
+  uploadDocx,
+  rewriteDocx,
+  exportPdf,
+  exportDocxPdf,
   agreePrivacy: () => request("/auth/privacy-consent", { method: "POST" }),
   exportData: () => request("/api/privacy/export"),
   deleteAccount: () => request("/api/privacy/account", { method: "DELETE" }),

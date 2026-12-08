@@ -7,7 +7,7 @@
 
 // 上线前把这里换成你的已备案 https 域名
 const PROD_API_BASE = "https://your-domain.com";
-const DEV_API_BASE = "http://127.0.0.1:8000";
+const DEV_API_BASE = "http://127.0.0.1:8004";
 
 function currentEnv() {
   try {

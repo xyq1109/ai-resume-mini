@@ -4,7 +4,15 @@
     <view class="review-notes">{{reviewNotes}}</view>
   </view>
 
-  <view class="card">
+  <view class="card" wx:if="{{formattedDocxPath}}">
+    <view class="section-title">保留原排版的简历</view>
+    <view class="review-notes">已在你上传的 Word 原件上只改文字，字体、颜色、表格和分栏保持原样。</view>
+    <button class="export-btn" bindtap="openFormattedDocx">打开改写后的 Word</button>
+    <button class="export-btn secondary" bindtap="exportFormattedPdf">导出 PDF（保留原排版）</button>
+    <view class="format-tip">这个 PDF 由改写后的 Word 直接转换，样式与 Word 一致；不要用下方的纯文本导出。</view>
+  </view>
+
+  <view class="card" wx:if="{{!formattedDocxPath}}">
     <view class="section-title">优化后的简历内容</view>
     <textarea
       class="content-editor"
@@ -14,6 +22,7 @@
       maxlength="-1"
     />
     <button class="copy-btn" data-text="{{optimized}}" bindtap="copyText">复制</button>
+    <button class="export-btn" bindtap="exportPdf">导出为 PDF</button>
   </view>
 
   <view class="card">

@@ -13,12 +13,25 @@
 .row-between .label {
   margin-bottom: 0;
 }
+.upload-links {
+  display: flex;
+  gap: 12rpx;
+}
 .upload-link {
   font-size: 26rpx;
   color: #2b5aed;
   padding: 8rpx 20rpx;
   background: #eef2ff;
   border-radius: 10rpx;
+}
+.format-tip {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #888;
+  line-height: 1.5;
+}
+.format-tip.warn {
+  color: #d97706;
 }
 .picker-value {
   font-size: 28rpx;
