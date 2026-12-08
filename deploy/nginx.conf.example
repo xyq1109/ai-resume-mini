@@ -1,15 +1,19 @@
 # nginx 反向代理配置样例：HTTPS 终止 + SSE 流式支持
 #
-# 使用方式：
-#   1. 把 your-domain.com 换成已备案的域名，证书路径换成 certbot 生成的路径
-#   2. 放到 /etc/nginx/conf.d/ai-resume-mini.conf
-#   3. nginx -t && systemctl reload nginx
+# 端口约定：本机 8000/8001/8002 已被其他项目占用，本项目固定用 8003。
+# 后端只监听 127.0.0.1，安全组不要放通内部端口，公网只走 80/443。
 #
-# 后端启动参数（注意 --proxy-headers 让 uvicorn 识别 X-Forwarded-Proto）：
-#   uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+# 使用方式：
+#   1. 把 your-domain.com 换成已备案的域名（server_name 精确匹配，不要通配）
+#   2. 证书路径换成实际路径（宝塔申请的证书在 /www/server/panel/vhost/cert/<域名>/）
+#   3. 放到 /etc/nginx/conf.d/ai-resume-mini.conf
+#   4. 必须 nginx -t 通过后再 reload，一个笔误会让所有站点一起挂掉
+#
+# 后端启动参数（--proxy-headers 让 uvicorn 识别 X-Forwarded-Proto；不要加 --workers）：
+#   uvicorn app.main:app --host 127.0.0.1 --port 8003 --proxy-headers --forwarded-allow-ips 127.0.0.1
 
 upstream ai_resume_backend {
-    server 127.0.0.1:8000;
+    server 127.0.0.1:8003;
     keepalive 32;
 }
 
@@ -22,7 +26,7 @@ server {
         root /var/www/certbot;
     }
 
-    location / {
+    location ^~ / {
         return 301 https://$host$request_uri;
     }
 }
@@ -45,7 +49,8 @@ server {
     # 简历属敏感数据，不让中间节点缓存
     add_header Cache-Control "no-store" always;
 
-    location / {
+    # 用 ^~ 前缀，避免被宝塔的静态资源正则抢匹配
+    location ^~ / {
         proxy_pass http://ai_resume_backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -61,7 +66,7 @@ server {
     }
 
     # SSE 流式接口：必须关闭缓冲，否则进度事件会被攒到结束才一次性发出
-    location /api/generate/stream {
+    location ^~ /api/generate/stream {
         proxy_pass http://ai_resume_backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";

@@ -160,31 +160,74 @@ cp .env.example .env
 # 3. 本地开发要 JWT / 加密密钥才能走完整链路，生成一套：
 python -c "from app.services.security import generate_keys; [print(f'{k}={v}') for k,v in generate_keys().items()]"
 
-# 4. 启动后端
-uvicorn app.main:app --reload --port 8000
+# 4. 启动后端（本地用 8004，与 miniprogram/config.js 的 DEV_API_BASE 一致）
+uvicorn app.main:app --reload --port 8004
 ```
 
 小程序端用微信开发者工具导入 `miniprogram/` 目录，勾选"不校验合法域名"即可（仅开发版有效）。
 
 ## 上线部署
 
+目标环境：腾讯云 Ubuntu 24 + 宝塔面板 + Nginx，一台服务器多项目共存。下面用本项目（`ai-resume-mini`）的命名举例，端口 `8003`。
+
+### 部署前确认
+- `ss -lntp | grep -E ':(800[0-9])\b'` 确认 8003 空着（`8000` AI 门户 / `8001` suspect-demo / `8002` 番研社都已占用）
+- DNS A 记录指向服务器公网 IP，`nslookup <你的域名>` 验证生效；备案通过 ≠ DNS 生效
+- 安全组放行 `TCP:80` / `TCP:443` 并**外部实测**（地域选广州六区，曾出现控制台显示已放通但公网 443 超时）
+- 记下旧站点 `xyq6666.cn`、`suspect.xyq6666.cn` 当前可访问，作为新站上线后的回归基线
+
+### 部署步骤
 ```bash
-# 1. 生成密钥并写入 .env（切勿复用示例值，切勿提交进仓库）
+# 1. 命名统一：目录 /www/wwwroot/ai-resume-mini，venv /www/server/pyporject_evn/ai-resume-mini-venv
+#    服务名 ai-resume-mini-api（注意 pyporject_evn 是既定拼写，不是 project_env）
+mkdir -p /www/wwwroot/ai-resume-mini
+python3 -m venv /www/server/pyporject_evn/ai-resume-mini-venv
+chown -R www:www /www/wwwroot/ai-resume-mini
+
+# 2. 上传代码并装依赖（requirements.txt 若 UTF-16LE 先 iconv 转码）
+source /www/server/pyporject_evn/ai-resume-mini-venv/bin/activate
+pip install -r requirements.txt
+
+# 3. 生成密钥写进 .env，填真实值（不能有中文占位符），然后设权限
 python -c "from app.services.security import generate_keys; [print(f'{k}={v}') for k,v in generate_keys().items()]"
+chown www:www /www/wwwroot/ai-resume-mini/.env && chmod 600 /www/wwwroot/ai-resume-mini/.env
 
-# 2. 迁移历史明文数据（先备份 resume.db）
-python -m scripts.migrate_security --check   # 只统计
-python -m scripts.migrate_security           # 执行迁移
+# 4. 迁移历史明文数据（新库可跳过；先备份 resume.db）
+python -m scripts.migrate_security --check && python -m scripts.migrate_security
 
-# 3. 启动后端（放在 nginx 后面）
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+# 5. 装 LibreOffice（保格式 PDF 导出要用，Ubuntu 用 apt）
+apt install -y libreoffice
 ```
 
-- nginx 配置见 `deploy/nginx.conf.example`（HTTPS 终止 + SSE 关闭缓冲）
-- 如需「导出 PDF（保留原排版）」，在宝塔/CentOS 上安装 LibreOffice：`yum install -y libreoffice`（Ubuntu/Debian 用 `apt install -y libreoffice`），安装后无需改代码，`soffice` 会被自动发现；不装则只影响该按钮，纯文本导出与 Word 改写仍可用
-- 小程序后台需配置 request 合法域名与 uploadFile 合法域名，且域名必须已备案
-- `miniprogram/config.js` 里的 `PROD_API_BASE` 换成你的 https 域名
+systemd 服务 `/etc/systemd/system/ai-resume-mini-api.service`（以 `www` 运行，**不加 `--workers`**）：
+```ini
+[Unit]
+Description=ai-resume-mini FastAPI
+After=network.target
+[Service]
+User=www
+Group=www
+WorkingDirectory=/www/wwwroot/ai-resume-mini
+Environment=LANG=C.UTF-8
+Environment=LC_ALL=C.UTF-8
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/www/server/pyporject_evn/ai-resume-mini-venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8003 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=multi-user.target
+```
+```bash
+systemctl daemon-reload && systemctl enable --now ai-resume-mini-api
+systemctl status ai-resume-mini-api --no-pager
+curl http://127.0.0.1:8003/        # 健康检查
+```
+
+### 收尾
+- nginx 配置见 `deploy/nginx.conf.example`（HTTPS 终止 + SSE 关闭缓冲 + `^~` 前缀）；**先 `nginx -t` 通过再 reload**，改完回归两个旧站点
+- 小程序后台配 request 与 uploadFile 合法域名（域名必须已备案）；`miniprogram/config.js` 的 `PROD_API_BASE` 换成 https 域名
 - **生产模式（`DEV_MODE=false`）下密钥或配置缺失会直接拒绝启动**，不会带着明文凭证或明文 PII 上线
+- 整机 3.6GB 内存（已有 2G swap，勿新建），不要装 Milvus/SRS/phpMyAdmin；`.env` 用 `sed -i` 改过后必须重新 `chown` + `chmod 600`
 
 ## 核心设计
 
