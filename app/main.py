@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from fastapi import FastAPI, Request
@@ -7,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app.config import settings
 from app.database import Base, engine
 from app.routers import auth, resume
+from app.services.retention import retention_loop
 from app.services.security import SecurityError, validate_production_config
 
 logging.basicConfig(
@@ -73,12 +75,13 @@ app.include_router(auth.router)
 app.include_router(resume.router)
 
 
+_retention_stop = asyncio.Event()
+_retention_task: asyncio.Task | None = None
+
+
 @app.on_event("startup")
 def cleanup_expired_data():
-    """启动时清理超过保留期的历史记录。
-
-    单进程部署够用；多副本部署应改用定时任务，避免重复扫描。
-    """
+    """启动时立即清理一次，并拉起长驻周期任务。"""
     from app.database import SessionLocal
     from app.services.retention import purge_expired
 
@@ -89,6 +92,20 @@ def cleanup_expired_data():
         logger.exception("保留期清理失败")
     finally:
         db.close()
+
+    global _retention_task
+    _retention_task = asyncio.create_task(retention_loop(stop_event=_retention_stop))
+
+
+@app.on_event("shutdown")
+async def stop_retention_loop():
+    """停止周期任务，避免 reload / 关停时留下孤儿协程。"""
+    _retention_stop.set()
+    if _retention_task is not None:
+        try:
+            await _retention_task
+        except asyncio.CancelledError:
+            pass
 
 
 @app.get("/")

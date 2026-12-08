@@ -8,6 +8,7 @@ import os
 os.environ.setdefault("AGENT_MOCK", "true")
 
 import unittest
+from unittest.mock import patch
 
 from app.agent import checks
 from app.agent.graph import run_agent
@@ -328,6 +329,114 @@ class TestStreamEvents(unittest.TestCase):
         step_events = [e for e in events if e["event"] == "step"]
         self.assertGreaterEqual(len(step_events), 6)
         self.assertTrue(all("tool" in e and "status" in e for e in step_events))
+
+
+class TestTokenBudget(unittest.TestCase):
+    """token 预算是成本治理的关键开关，必须有离线回归防线。"""
+
+    def setUp(self):
+        from app.agent import graph
+        from app.agent.state import AgentState
+        from app.agent.schemas import Issue, VerificationReport
+        from app.config import settings
+
+        self.graph = graph
+        self.settings = settings
+        self._old_budget = settings.AGENT_TOKEN_BUDGET
+        self._old_cutoff = settings.AGENT_BUDGET_REPAIR_CUTOFF
+        self._old_judge = settings.AGENT_ENABLE_JUDGE
+        self._old_mock = settings.AGENT_MOCK
+
+        settings.AGENT_TOKEN_BUDGET = 1000
+        settings.AGENT_BUDGET_REPAIR_CUTOFF = 0.7
+        settings.AGENT_ENABLE_JUDGE = True
+        settings.AGENT_MOCK = False  # 否则评审会被 mock 开关直接跳过
+
+        from app.agent.llm import CallMeta
+        self._meta = lambda: CallMeta(tokens=0, strategy="mock")
+
+        self.state = AgentState(jd_text=SAMPLE_JD, resume_text=SAMPLE_RESUME)
+        self.state.draft = OptimizedResume(name="张三", blocks=[])
+        self.state.rendered_text = "张三"
+        self.state.report = VerificationReport(passed=True, issues=[], scores={})
+
+        # 让 check_draft 返回可控结果，避免依赖具体文本；状态机分支只关心报告
+        self._check_patch = patch.object(graph.checks, "check_draft")
+        self.fake_check = self._check_patch.start()
+        self.fake_check.return_value = self.state.report
+
+    def tearDown(self):
+        self._check_patch.stop()
+        self.settings.AGENT_TOKEN_BUDGET = self._old_budget
+        self.settings.AGENT_BUDGET_REPAIR_CUTOFF = self._old_cutoff
+        self.settings.AGENT_ENABLE_JUDGE = self._old_judge
+        self.settings.AGENT_MOCK = self._old_mock
+
+    def test_budget_exhausted_skips_judge(self):
+        """预算用尽后必须跳过语义评审，但确定性校验仍执行。"""
+        from unittest.mock import patch
+
+        self.state.tokens = 1000  # 正好用尽
+        with patch.object(self.graph.tools, "judge_draft") as fake_judge:
+            nxt = self.graph.node_verify(self.state)
+
+        fake_judge.assert_not_called()
+        self.assertEqual(nxt, "finalize")
+        self.fake_check.assert_called_once()
+        skipped = [s for s in self.state.steps
+                   if s.tool == "judge_draft" and s.status == "skipped"]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("预算已用尽", skipped[0].detail)
+
+    def test_budget_near_limit_skips_repair_and_degrades(self):
+        """校验不通过但预算接近上限时直接交付并标记 degraded，不再花大钱修复。"""
+        from app.agent.schemas import Issue, VerificationReport
+
+        self.state.tokens = 800  # 已达到 0.7  cutoff
+        self.state.report = VerificationReport(
+            passed=False,
+            issues=[Issue(code="experience_lost", severity="blocker", message="经历丢失")],
+            scores={},
+        )
+        self.fake_check.return_value = self.state.report
+
+        with patch.object(self.graph.tools, "judge_draft") as fake_judge:
+            fake_judge.return_value = (
+                JudgeReport(passed=True, issues=[], scores={}),
+                self._meta(),
+            )
+            nxt = self.graph.node_verify(self.state)
+
+        # 预算 0.8 时评审仍跑（0.7 的 cutoff 只管修复循环），但不再花钱修复
+        fake_judge.assert_called_once()
+        self.assertEqual(nxt, "finalize")
+        self.assertTrue(self.state.degraded)
+        self.assertIn("预算接近上限", self.state.degraded_reason)
+        self.assertNotIn("repair", [s.node for s in self.state.steps])
+
+    def test_budget_zero_disables_all_limits(self):
+        """预算 <= 0 表示不限制，评审与修复照常。"""
+        from app.agent.schemas import Issue, VerificationReport
+
+        self.settings.AGENT_TOKEN_BUDGET = 0
+        self.state.tokens = 100000
+        self.state.report = VerificationReport(
+            passed=False,
+            issues=[Issue(code="experience_lost", severity="blocker", message="经历丢失")],
+            scores={},
+        )
+        self.fake_check.return_value = self.state.report
+
+        with patch.object(self.graph.tools, "judge_draft") as fake_judge:
+            fake_judge.return_value = (
+                JudgeReport(passed=True, issues=[], scores={}),
+                self._meta(),
+            )
+            nxt = self.graph.node_verify(self.state)
+
+        fake_judge.assert_called_once()
+        self.assertEqual(nxt, "repair")
+        self.assertFalse(self.state.degraded)
 
 
 if __name__ == "__main__":

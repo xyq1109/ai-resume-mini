@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 
@@ -43,6 +44,39 @@ def purge_expired(db: Session) -> int:
     db.commit()
     logger.info("保留期清理：删除 %s 条过期记录（早于 %s）", deleted, cutoff.date())
     return deleted
+
+
+async def retention_loop(interval_minutes: int | None = None, stop_event: asyncio.Event | None = None) -> None:
+    """长驻进程里的周期清理循环。
+
+    只在启动时清一次是不够的：服务可能连续跑几个月不重启，过期数据会一直堆积。
+    清理是幂等的，多副本部署时各副本各跑一份也只是多做几次空查询。
+    """
+    interval = interval_minutes if interval_minutes is not None else settings.DATA_RETENTION_SWEEP_MINUTES
+    if interval <= 0:
+        logger.warning("DATA_RETENTION_SWEEP_MINUTES<=0：周期清理已关闭，仅启动时清理一次")
+        return
+
+    from app.database import SessionLocal
+
+    while True:
+        if stop_event is not None:
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=interval * 60)
+            except asyncio.TimeoutError:
+                pass
+            else:
+                return  # 收到停止信号
+        else:
+            await asyncio.sleep(interval * 60)
+
+        db = SessionLocal()
+        try:
+            await asyncio.to_thread(purge_expired, db)
+        except Exception:
+            logger.exception("周期保留期清理失败")
+        finally:
+            db.close()
 
 
 def export_user_data(db: Session, user: User) -> dict:

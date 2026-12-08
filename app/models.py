@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import String, Text, DateTime, ForeignKey, Integer, Boolean, func
+from sqlalchemy import String, Text, DateTime, ForeignKey, Integer, Boolean, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 from app.services.security import EncryptedText
@@ -62,3 +62,20 @@ class AgentRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     user: Mapped["User"] = relationship(back_populates="agent_runs")
+
+
+class DailyQuota(Base):
+    """按用户按天记录已预留的生成次数。
+
+    count_today 查的是生成记录，但"检查配额"和"落库生成记录"之间隔着一次
+    耗时的大模型调用，并发下多个请求会同时看到未超限。这里在入口先原子预留，
+    生成成功与否再决定保留或退还，避免并发超额。
+    """
+
+    __tablename__ = "daily_quota"
+    __table_args__ = (UniqueConstraint("user_id", "day", name="uq_daily_quota_user_day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD
+    used: Mapped[int] = mapped_column(Integer, default=0)

@@ -29,6 +29,8 @@ class Settings:
     DATA_ENCRYPTION_KEY: str = os.getenv("DATA_ENCRYPTION_KEY", "")
     # 历史记录保留天数，到期自动清理；0 表示不清理
     DATA_RETENTION_DAYS: int = int(os.getenv("DATA_RETENTION_DAYS", "90"))
+    # 清理任务的轮询间隔（分钟）。启动即跑一次，此后长驻进程按此间隔重复清理
+    DATA_RETENTION_SWEEP_MINUTES: int = int(os.getenv("DATA_RETENTION_SWEEP_MINUTES", "60"))
 
     # ---------- 网络 ----------
     # 允许跨域的来源，逗号分隔；生产模式不允许通配

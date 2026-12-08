@@ -114,9 +114,9 @@ ai-resume-mini/
 │   │   └── resume.py      # 生成 + 历史 + PDF 解析 + Agent 轨迹 + 数据导出/注销
 │   └── services/
 │       ├── llm.py         # 单轮调用（降级路径）
-│       ├── limiter.py     # 每日免费次数限流
+│       ├── limiter.py     # 每日免费次数限流（按天原子预留，失败退还）
 │       ├── security.py    # JWT、openid 哈希、PII 字段加密、启动校验
-│       └── retention.py   # 保留期清理、数据导出、账号注销
+│       └── retention.py   # 保留期周期清理、数据导出、账号注销
 ├── miniprogram/           # 微信小程序前端
 │   ├── app.js / app.json / app.wxss
 │   ├── config.js          # 按环境解析接口地址（非开发环境强制 HTTPS）
@@ -185,7 +185,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-al
 
 - **数据库自动建表**：启动时自动执行，无需手动建表
 - **ORM 解耦**：SQLite 零配置，上线改一行连接串即可切换 PostgreSQL
-- **成本控制**：按用户每日生成次数限流 + 输入长度上限 + token 预算
+- **成本控制**：按用户每日生成次数限流（按天原子预留，失败退还）+ 输入长度上限 + token 预算
 - **Prompt 工程**：保留原简历结构，针对岗位类型优化，不编造经历；硬约束由校验器机器判定
 - **PDF 解析**：pdfplumber 提取文字，用户不用手动复制
 
@@ -198,7 +198,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-al
 | openid 泄露 | 库内只存 HMAC-SHA256 哈希，不存明文 openid |
 | 简历明文入库 | JD、简历、成稿、轨迹用 Fernet 加密存储（`EncryptedText` 列类型，业务代码无感知）；历史明文可平滑读取 |
 | 明文传输 | 生产模式拒绝非 HTTPS 请求；下发 HSTS、`nosniff`、`DENY`、`no-referrer`、`no-store` |
-| 数据无限期留存 | `DATA_RETENTION_DAYS`（默认 90 天）到期自动清理；删除记录时连带删除关联轨迹 |
+| 数据无限期留存 | `DATA_RETENTION_DAYS`（默认 90 天）到期自动清理，启动时立即跑一次、此后按 `DATA_RETENTION_SWEEP_MINUTES` 周期执行；删除记录时连带删除关联轨迹 |
 | 用户无法行使权利 | 提供数据导出与账号注销接口；注销后旧 token 立即失效 |
 | 隐私声明与实现不符 | 隐私政策页与 profile 页说明改为与实现一致（加密存储、保留期、可导出可注销） |
 | 微信错误信息外泄 | `jscode2session` 的 errcode/errmsg 只写服务端日志，不回显客户端 |
@@ -267,7 +267,7 @@ AGENT_MOCK=true python -m unittest discover -s tests -t . -v
 
 | 触发 | 跑什么 | 门槛 |
 |---|---|---|
-| push / PR 到 `main` | 45 项离线单测 + 24 条样本的桩评测 | 单测全过；通过率 ≥ 85%、编造率 = 0、关键词覆盖 ≥ 90% |
+| push / PR 到 `main` | 54 项离线单测 + 24 条样本的桩评测 | 单测全过；通过率 ≥ 85%、编造率 = 0、关键词覆盖 ≥ 90% |
 | 手动 Run workflow，勾选 `run_live` | 上述门禁通过后，再跑真实模型评测（`agent` 或 `both`） | 同阈值；不达标则 red |
 
 设计取舍：

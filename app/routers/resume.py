@@ -12,7 +12,7 @@ from app.models import AgentRun, Generation, User
 from app.schemas import GenerateRequest, GenerationOut
 from app.agent.graph import run_agent
 from app.services.llm import optimize_resume
-from app.services.limiter import count_today, remaining_today
+from app.services.limiter import QuotaExceeded, remaining_today, release_quota, reserve_quota
 from app.services.retention import delete_user_account, export_user_data, purge_expired
 from app.routers.auth import get_current_user
 from app.config import settings
@@ -44,8 +44,8 @@ def _generate_content(jd_text: str, resume_text: str, job_type: str, emit=None):
     )
 
 
-def _validate_and_check_quota(body: GenerateRequest, db: Session, user_id: int) -> None:
-    """入参校验与每日配额检查，同步与流式接口共用。"""
+def _validate_input(body: GenerateRequest) -> None:
+    """入参校验；配额检查已移到 reserve_quota，避免检查与落库之间的竞态。"""
     if not body.jd_text.strip() or not body.resume_text.strip():
         raise HTTPException(status_code=400, detail="JD 和简历内容不能为空")
     if len(body.jd_text) > settings.MAX_JD_CHARS:
@@ -53,9 +53,13 @@ def _validate_and_check_quota(body: GenerateRequest, db: Session, user_id: int) 
     if len(body.resume_text) > settings.MAX_RESUME_CHARS:
         raise HTTPException(status_code=400, detail=f"简历内容过长（上限 {settings.MAX_RESUME_CHARS} 字）")
 
-    used = count_today(db, user_id)
-    if used >= settings.DAILY_FREE_LIMIT:
-        raise HTTPException(status_code=429, detail=f"今日免费次数已用完（{settings.DAILY_FREE_LIMIT} 次/天）")
+
+def _reserve_or_429(db: Session, user_id: int) -> None:
+    """原子预留一次额度；超限转 429。"""
+    try:
+        reserve_quota(db, user_id)
+    except QuotaExceeded as e:
+        raise HTTPException(status_code=429, detail=str(e))
 
 
 def _persist(db: Session, user_id: int, body: GenerateRequest, result) -> dict:
@@ -112,11 +116,13 @@ def generate(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    _validate_and_check_quota(body, db, user.id)
+    _validate_input(body)
+    _reserve_or_429(db, user.id)
 
     try:
         result = _generate_content(body.jd_text, body.resume_text, body.job_type)
     except Exception:
+        release_quota(db, user.id)  # 生成失败不消耗用户次数
         logger.exception("生成失败 user_id=%s", user.id)
         raise HTTPException(status_code=502, detail="生成失败，请稍后重试")
 
@@ -137,7 +143,8 @@ async def generate_stream(
 
     Agent 内部是同步阻塞调用，放到线程池执行，事件通过队列回到事件循环。
     """
-    _validate_and_check_quota(body, db, user.id)
+    _validate_input(body)
+    _reserve_or_429(db, user.id)
     user_id = user.id
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
@@ -154,6 +161,7 @@ async def generate_stream(
             payload = _persist(session, user_id, body, result)
             emit({"event": "done", **payload})
         except Exception:
+            release_quota(session, user_id)  # 流式失败同样退还额度
             logger.exception("流式生成失败 user_id=%s", user_id)
             emit({"event": "error", "detail": "生成失败，请稍后重试"})
         finally:
