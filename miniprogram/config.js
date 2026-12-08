@@ -5,8 +5,8 @@
  * 所以接口地址必须按环境区分，不能再硬编码 127.0.0.1。
  */
 
-// 上线前把这里换成你的已备案 https 域名
-const PROD_API_BASE = "https://your-domain.com";
+// 生产环境接口地址（已备案 https 域名，小程序后台需配为 request/uploadFile 合法域名）
+const PROD_API_BASE = "https://api.xyq6666.cn";
 const DEV_API_BASE = "http://127.0.0.1:8004";
 
 function currentEnv() {

@@ -29,9 +29,10 @@
   },
   "compileType": "miniprogram",
   "libVersion": "3.0.0",
-  "appid": "wx0f9bb4e3ebee4104",
+  "appid": "wxe76cc4987f6ba2fd",
   "projectname": "ai-resume-mini",
   "condition": {},
   "simulatorPluginLibVersion": {},
-  "editorSetting": {}
+  "editorSetting": {},
+  "isGameTourist": false
 }

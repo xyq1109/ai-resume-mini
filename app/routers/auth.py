@@ -1,4 +1,6 @@
+import json
 import logging
+from urllib.parse import parse_qs
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -90,8 +92,34 @@ async def _exchange_code_for_openid(code: str) -> str:
 
 
 @router.post("/login", response_model=LoginResponse)
-async def login(code: str = "", db: Session = Depends(get_db)):
-    """小程序端调用 wx.login() 拿到 code，传给本接口换取 JWT。"""
+async def login(request: Request, db: Session = Depends(get_db)):
+    """小程序端调用 wx.login() 拿到 code，传给本接口换取 JWT。
+
+    code 可能来自三种位置，全部兼容：
+    - JSON body（wx.request 默认，小程序实际用的方式）
+    - form 表单（application/x-www-form-urlencoded）
+    - URL 查询参数（旧调用方式）
+    """
+    code = request.query_params.get("code", "") or ""
+    if not code:
+        body = await request.body()
+        if body:
+            text = body.decode("utf-8", "replace")
+            # 先按 JSON 解析（小程序 wx.request 默认 Content-Type: application/json）
+            try:
+                payload = json.loads(text)
+                if isinstance(payload, dict):
+                    code = str(payload.get("code") or "")
+            except (ValueError, TypeError):
+                pass
+            # 再按表单解析兜底
+            if not code:
+                try:
+                    form = parse_qs(text, keep_blank_values=False)
+                    code = (form.get("code") or [""])[0]
+                except (ValueError, TypeError):
+                    pass
+
     if settings.DEV_MODE:
         openid = "mock_dev-user"
     else:

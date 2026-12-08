@@ -92,10 +92,16 @@ Page({
             this.saveDraft();
             wx.showToast({ title: "识别成功", icon: "success" });
           })
-          .catch(() => {
+          .catch((e) => {
             wx.hideLoading();
+            wx.showToast({
+              title: (e && e.detail) || "识别失败，请重试",
+              icon: "none",
+              duration: 2500,
+            });
           });
       },
+      fail: () => wx.showToast({ title: "文件选择失败，请重试", icon: "none" }),
     });
   },
 
@@ -120,8 +126,16 @@ Page({
             this.saveDraft();
             wx.showToast({ title: "已识别，可保留原格式", icon: "success" });
           })
-          .catch(() => wx.hideLoading());
+          .catch((e) => {
+            wx.hideLoading();
+            wx.showToast({
+              title: (e && e.detail) || "识别失败，请重试",
+              icon: "none",
+              duration: 2500,
+            });
+          });
       },
+      fail: () => wx.showToast({ title: "文件选择失败，请重试", icon: "none" }),
     });
   },
 

@@ -67,6 +67,18 @@ function request(path, { method = "GET", data = {} } = {}) {
   );
 }
 
+/**
+ * 上传类错误统一在这里归一化后交给页面展示。
+ * 注意：不要再在 api 层 showToast —— 页面 catch 里会先 hideLoading，
+ * 若 api 层已 showToast，会被 hideLoading 一起隐藏，用户什么提示都看不到。
+ */
+function uploadFailure(statusCode, detail) {
+  if (statusCode === 0) {
+    return { statusCode: 0, detail: "网络错误，请检查 uploadFile 合法域名" };
+  }
+  return { statusCode, detail: detail || `解析失败 ${statusCode}` };
+}
+
 function uploadPdf(filePath) {
   return withReauth(
     () =>
@@ -77,27 +89,21 @@ function uploadPdf(filePath) {
           name: "file",
           header: authHeaders(),
           success(res) {
+            let data;
             try {
-              const data = JSON.parse(res.data);
-              if (res.statusCode >= 200 && res.statusCode < 300) {
-                resolve(data);
-              } else {
-                if (res.statusCode !== 401) {
-                  wx.showToast({
-                    title: data.detail || "解析失败",
-                    icon: "none",
-                  });
-                }
-                reject({ statusCode: res.statusCode, detail: data.detail });
-              }
+              data = JSON.parse(res.data);
             } catch (e) {
-              wx.showToast({ title: "解析返回格式错误", icon: "none" });
-              reject(e);
+              reject(uploadFailure(res.statusCode, "返回格式错误"));
+              return;
+            }
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              resolve(data);
+            } else {
+              reject(uploadFailure(res.statusCode, data.detail));
             }
           },
-          fail(err) {
-            wx.showToast({ title: "上传失败，请检查后端", icon: "none" });
-            reject(err);
+          fail() {
+            reject(uploadFailure(0));
           },
         });
       })
@@ -114,24 +120,21 @@ function uploadDocx(filePath) {
           name: "file",
           header: authHeaders(),
           success(res) {
+            let data;
             try {
-              const data = JSON.parse(res.data);
-              if (res.statusCode >= 200 && res.statusCode < 300) {
-                resolve(data);
-              } else {
-                if (res.statusCode !== 401) {
-                  wx.showToast({ title: data.detail || "解析失败", icon: "none" });
-                }
-                reject({ statusCode: res.statusCode, detail: data.detail });
-              }
+              data = JSON.parse(res.data);
             } catch (e) {
-              wx.showToast({ title: "解析返回格式错误", icon: "none" });
-              reject(e);
+              reject(uploadFailure(res.statusCode, "返回格式错误"));
+              return;
+            }
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              resolve(data);
+            } else {
+              reject(uploadFailure(res.statusCode, data.detail));
             }
           },
-          fail(err) {
-            wx.showToast({ title: "上传失败，请检查后端", icon: "none" });
-            reject(err);
+          fail() {
+            reject(uploadFailure(0));
           },
         });
       })
