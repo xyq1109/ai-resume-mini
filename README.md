@@ -220,8 +220,16 @@ WantedBy=multi-user.target
 ```bash
 systemctl daemon-reload && systemctl enable --now ai-resume-mini-api
 systemctl status ai-resume-mini-api --no-pager
-curl http://127.0.0.1:8003/        # 健康检查
+curl http://127.0.0.1:8003/health  # 健康检查（/ 已改为对外备案首页，返回 HTML）
 ```
+
+### 备案号悬挂（ICP + 公安）
+按法规，网站首页底部须同时展示 ICP 备案号（链接工信部）与公安备案图标 + 备案号（链接公安平台）。本项目已把两者做进 FastAPI 根路由 `GET /`，常量在 `app/main.py`。
+- 首页 `https://api.xyq6666.cn/` 底部显示「蜀ICP备2026076083号」+「川公网安备51150402000300号」，均可点击跳转官方查询页
+- 公安备案图标 base64 内嵌（`BEIAN_ICON_B64`），无需额外静态文件
+- 更换备案号改这几个常量后重启：`ICP_NUMBER` / `ICP_URL` / `BEIAN_NUMBER` / `BEIAN_URL` / `BEIAN_ICON_B64`；`tests/test_beian.py` 锁定该合规要件
+- 注意：公安备案的**数据码**仅用于公安平台首次同步备案信息，不是展示用的备案号，不要挂到网页
+- 小程序内无法嵌外部网页，备案号以本域名首页为准即可
 
 ### 收尾
 - nginx 配置见 `deploy/nginx.conf.example`（HTTPS 终止 + SSE 关闭缓冲 + `^~` 前缀）；**先 `nginx -t` 通过再 reload**，改完回归两个旧站点
